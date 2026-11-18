@@ -1,0 +1,12 @@
+node_modules/
+__pycache__/
+*.pyc
+env/
+.venv/
+nodes.idx
+climbs.db
+*.geojson
+*.pmtiles
+*.osm.pbf
+viewfinder_tiles/
+copernicus_tiles/
