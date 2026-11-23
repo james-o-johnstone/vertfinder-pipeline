@@ -19,7 +19,7 @@ rule merge:
     log:
         "results/logs/combined/merge.log",
     resources:
-        mem_mb=MEM_MB,
+        **BUDGET,
     shell:
         budgeted("merge {params.regions} --output {output.merged:q} --staging {output.staging:q}")
 
@@ -27,18 +27,17 @@ rule merge:
 rule places:
     input:
         merged=f"{COMBINED}/merged.db",
-        osm=raw_sources() if config["places"] else [],
+        osm=raw_sources(),
     output:
         database=f"{COMBINED}/climbs.db",
         record=f"{COMBINED}/stages/places.json",
     params:
         osm=lambda w, input: " ".join(f"--osm-file {shlex.quote(path)}" for path in input.osm),
-        places=config["places"],
         code=CODE["places"],
     log:
         "results/logs/combined/places.log",
     resources:
-        mem_mb=MEM_MB,
+        **BUDGET,
     shell:
         budgeted("places --merged {input.merged:q} {params.osm} --output {output.database:q}")
 

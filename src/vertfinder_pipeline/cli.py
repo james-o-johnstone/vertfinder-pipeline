@@ -4,7 +4,6 @@ import logging
 import sqlite3
 import subprocess
 import sys
-import traceback
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -91,7 +90,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog='vertfinder-pipeline', description='Find running climbs in OpenStreetMap and elevation data.'
     )
-    parser.add_argument('--debug', action='store_true', help='Print full tracebacks for errors')
     commands = parser.add_subparsers(dest='command', required=True, metavar='COMMAND')
 
     def command(name: str, handler: Callable[[argparse.Namespace], None], help: str) -> argparse.ArgumentParser:
@@ -154,11 +152,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         args.handler(args)
     except (Exception, KeyboardInterrupt) as error:
-        if args.debug or not isinstance(error, EXPECTED_ERRORS):
-            traceback.print_exc()
-            if not args.debug:
-                print('This looks like a bug; please report it with the traceback above.', file=sys.stderr)
-        else:
-            print(f'{type(error).__name__}: {error}', file=sys.stderr)
+        print(f'{type(error).__name__}: {error}', file=sys.stderr)
         return 1
     return 0

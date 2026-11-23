@@ -5,7 +5,6 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
-from unittest.mock import patch
 
 from vertfinder_pipeline import cli
 
@@ -71,24 +70,3 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertNotIn('Traceback', error.getvalue())
         self.assertIn('DatabaseError', error.getvalue())
-
-    def test_unexpected_errors_print_a_traceback_and_ask_for_a_report(self):
-        with (
-            patch('vertfinder_pipeline.process.run_tiles', side_effect=KeyError('wayId')),
-            redirect_stderr(StringIO()) as error,
-        ):
-            code = cli.main(['tiles'])
-        self.assertEqual(code, 1)
-        self.assertIn('Traceback', error.getvalue())
-        self.assertIn("KeyError: 'wayId'", error.getvalue())
-        self.assertIn('please report it', error.getvalue())
-
-    def test_debug_prints_tracebacks_for_expected_errors(self):
-        with (
-            patch('vertfinder_pipeline.process.run_tiles', side_effect=ValueError('Database not found')),
-            redirect_stderr(StringIO()) as error,
-        ):
-            code = cli.main(['--debug', 'tiles'])
-        self.assertEqual(code, 1)
-        self.assertIn('Traceback', error.getvalue())
-        self.assertNotIn('please report it', error.getvalue())

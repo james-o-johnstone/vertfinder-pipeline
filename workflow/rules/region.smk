@@ -14,10 +14,10 @@ rule graph:
     log:
         "results/logs/{group}/graph.log",
     resources:
-        mem_mb=MEM_MB,
+        **BUDGET,
     shell:
         budgeted(
-            f"graph --osm-file {{input.osm:q}} {{params.snapshot}} --graph {{output.graph:q}} --min-free-disk-gib {DISK}"
+            f"graph --osm-file {{input.osm:q}} {{params.snapshot}} --graph {{output.graph:q}} {DISK}"
         )
 
 
@@ -34,12 +34,12 @@ rule elevations:
     log:
         "results/logs/{group}/elevations.log",
     resources:
-        mem_mb=MEM_MB,
+        **BUDGET,
     shell:
         budgeted(
             "elevations --graph {input.graph:q} --heights {output.heights:q} "
             "--elevation-source {params.source} --cache-dir {params.cache:q} "
-            f"--min-free-disk-gib {DISK}"
+            f"{DISK}"
         )
 
 
@@ -56,11 +56,11 @@ rule database:
     log:
         "results/logs/{group}/database.log",
     resources:
-        mem_mb=MEM_MB,
+        **BUDGET,
     shell:
         budgeted(
             "database --graph {input.graph:q} --heights {input.heights:q} --output {output.database:q} "
-            f"--elevation-source {{params.source}} --min-free-disk-gib {DISK}"
+            f"--elevation-source {{params.source}} {DISK}"
         )
 
 
@@ -93,7 +93,7 @@ rule pmtiles:
     log:
         "results/logs/{prefix}/pmtiles.log",
     resources:
-        mem_mb=MEM_MB,
+        **BUDGET,
     shell:
         budgeted("pmtiles --geojson {input.geojson:q} --output {output.pmtiles:q}")
 

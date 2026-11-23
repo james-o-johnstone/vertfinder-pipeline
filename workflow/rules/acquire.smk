@@ -12,10 +12,10 @@ rule download:
     log:
         "results/logs/download/{source}.log",
     resources:
-        mem_mb=MEM_MB,
+        **BUDGET,
     shell:
         budgeted(
             "download --url {params.url:q} --bytes {params.size} --md5 {params.md5} "
             "--snapshot {params.snapshot} {params.groups} "
-            f"--output {{output.pbf:q}} --min-free-disk-gib {DISK}"
+            f"--output {{output.pbf:q}} {DISK}"
         )

@@ -70,9 +70,6 @@ properties:
     type: number
     exclusiveMinimum: 0
     default: 6
-  places:
-    type: boolean
-    default: true
   sources:
     type: object
     minProperties: 1

@@ -3,7 +3,8 @@ def _group_input_args(group):
     args = []
     if "coverage" in settings:
         args += ["--coverage", settings["coverage"]]
-        args += ["--context-degrees", str(settings.get("context_degrees", 0.05))]
+    if "context_degrees" in settings:
+        args += ["--context-degrees", str(settings["context_degrees"])]
     if "snapshot" in settings:
         args += ["--snapshot", settings["snapshot"]]
     return " ".join(shlex.quote(arg) for arg in args)
@@ -19,16 +20,13 @@ rule group_input:
     params:
         sources=lambda w, input: " ".join(f"--source {shlex.quote(path)}" for path in input.sources),
         options=lambda w: _group_input_args(w.input_group),
-        coverage=lambda w: GROUPS[w.input_group].get("coverage"),
-        context_degrees=lambda w: GROUPS[w.input_group].get("context_degrees", 0.05),
-        snapshot=lambda w: GROUPS[w.input_group].get("snapshot"),
         code=CODE["group_input"],
     log:
         "results/logs/{input_group}/group_input.log",
     resources:
-        mem_mb=MEM_MB,
+        **BUDGET,
     shell:
-        budgeted(f"group-input {{params.sources}} {{params.options}} --output {{output.pbf:q}} --min-free-disk-gib {DISK}")
+        budgeted(f"group-input {{params.sources}} {{params.options}} --output {{output.pbf:q}} {DISK}")
 
 
 def _audit_groups():
@@ -51,6 +49,6 @@ rule audit:
     log:
         "results/logs/audit.log",
     resources:
-        mem_mb=MEM_MB,
+        **BUDGET,
     shell:
-        budgeted(f"audit {{params.groups}} --database {{output.database:q}} --min-free-disk-gib {DISK}")
+        budgeted(f"audit {{params.groups}} --database {{output.database:q}} {DISK}")

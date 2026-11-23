@@ -1,14 +1,16 @@
 import re
 import shlex
-import sys
 
 from vertfinder_pipeline.code_hash import stage_code_hash
 
 SOURCES = config["sources"]
 GROUPS = config["groups"]
-MEM_MB = int(config["max_rss_gib"] * 1024)
-DISK = config["min_free_disk_gib"]
-PYTHON = shlex.quote(sys.executable)
+BUDGET = {
+    "mem_mb": int(config["max_rss_gib"] * 1024),
+    "max_rss_gib": str(config["max_rss_gib"]),
+    "min_free_disk_gib": str(config["min_free_disk_gib"]),
+}
+DISK = "--min-free-disk-gib {resources.min_free_disk_gib}"
 
 
 def _check_config():
@@ -94,13 +96,13 @@ CODE = {
 
 
 def stage(command):
-    return f"{PYTHON} -m vertfinder_pipeline.stages {command} --record {{output.record:q}}"
+    return f"python -m vertfinder_pipeline.stages {command} --record {{output.record:q}}"
 
 
 def budgeted(command):
     return (
-        f"{PYTHON} -m vertfinder_pipeline.budget --record {{output.record:q}} --log {{log:q}} "
-        f"--max-rss-gib {config['max_rss_gib']} --min-free-disk-gib {DISK} -- {stage(command)}"
+        "python -m vertfinder_pipeline.budget --record {output.record:q} --log {log:q} "
+        f"--max-rss-gib {{resources.max_rss_gib}} {DISK} -- {stage(command)}"
     )
 
 

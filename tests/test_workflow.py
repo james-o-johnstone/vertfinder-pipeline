@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -122,7 +123,6 @@ class WorkflowTest(unittest.TestCase):
                     'pair': {'sources': ['a', 'b']},
                     'solo': {'sources': ['solo'], 'snapshot': TIMESTAMP, 'elevation_source': 'copernicus'},
                 },
-                'places': True,
             },
         )
 
@@ -154,6 +154,7 @@ class WorkflowTest(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=600,
+            env={**os.environ, 'PATH': f'{Path(sys.executable).parent}{os.pathsep}{os.environ["PATH"]}'},
         )
 
     def setUp(self):
@@ -185,6 +186,13 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(solo['inputs']['osm']['osm_timestamp'], TIMESTAMP)
 
     def test_second_run_does_nothing(self):
+        self.assertIn('Nothing to be done', self.dry_run())
+
+    def test_changing_stage_limits_does_not_rerun_anything(self):
+        config = self.read_config(self.root)
+        config['max_rss_gib'] = 3
+        config['min_free_disk_gib'] = 0.5
+        self.write_config(self.root, config)
         self.assertIn('Nothing to be done', self.dry_run())
 
     def test_adding_a_group_does_not_rebuild_existing_groups(self):

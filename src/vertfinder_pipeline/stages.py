@@ -58,16 +58,9 @@ def group_input(
 ) -> JsonObject:
     from .osm_extract import prepare_osm_extract
 
-    if coverage is not None:
-        return prepare_osm_extract(
-            sources,
-            output,
-            coverage,
-            0.05 if context_degrees is None else context_degrees,
-            snapshot,
-            min_free_disk_gib,
-        )
-    return prepare_osm_extract(sources, output, None, None, snapshot, min_free_disk_gib, all_highways=True)
+    return prepare_osm_extract(
+        sources, output, coverage, context_degrees, snapshot, min_free_disk_gib, all_highways=coverage is None
+    )
 
 
 def audit(groups: Sequence[JsonObject], database: Path, *, min_free_disk_gib: float) -> JsonObject:
@@ -203,8 +196,6 @@ def merge(regions: Sequence[JsonObject], output: Path, staging: Path) -> JsonObj
 def places(merged: Path, output: Path, osm_files: Sequence[Path]) -> JsonObject:
     def run() -> JsonObject:
         shutil.copyfile(merged, output)
-        if not osm_files:
-            return {'places': 'skipped'}
         from .places import annotate_places
 
         climbs, placed = annotate_places(output, osm_files)
@@ -380,7 +371,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = command('places', lambda a: places(a.merged, a.output, a.osm_file))
     sub.add_argument('--merged', type=Path, required=True)
     sub.add_argument('--output', type=Path, required=True)
-    sub.add_argument('--osm-file', type=Path, action='append', default=[])
+    sub.add_argument('--osm-file', type=Path, action='append', required=True)
 
     sub = command(
         'report',

@@ -22,7 +22,6 @@ elevation_source: viewfinder          # default for every group: viewfinder | co
 elevation_cache: resources/elevation  # tiles go in <elevation_cache>/<source>, shared by all groups
 min_free_disk_gib: 30                 # stop a stage when free disk falls below this
 max_rss_gib: 6                        # stop a stage whose process group exceeds this RSS
-places: true                          # add nearest place, area and route names to the combined climbs.db
 sources:
   united-kingdom:
     url: https://download.geofabrik.de/europe/united-kingdom-261014.osm.pbf
@@ -51,7 +50,6 @@ groups:
 | `elevation_cache` | `resources/elevation` | Shared elevation tile cache, one subdirectory per source |
 | `min_free_disk_gib` | `30` | Free-disk reserve checked before and during every heavy stage |
 | `max_rss_gib` | `6` | Hard stop for one stage's process group; also the memory each heavy job reserves |
-| `places` | `true` | Name places in the combined database; `false` copies it unchanged |
 | `sources.<id>` | | Either `url` + `bytes` + `md5` (a dated `-YYMMDD.osm.pbf` HTTPS URL) or `path` |
 | `groups.<id>.sources` | | One or more source IDs built together |
 | `groups.<id>.snapshot` | | Required when any of the group's sources is a `url` |
@@ -129,6 +127,7 @@ everything after them; nothing is reused on the strength of a stale result.
 - Rerunning the same command after success does nothing.
 - Adding a group builds that group, reruns the audit and recombines; other groups are not rebuilt.
 - Changing one group's `elevation_source`, `coverage` or `snapshot` rebuilds that group and recombines.
+- Changing `max_rss_gib` or `min_free_disk_gib` reruns nothing; the new limits apply to the next job that runs.
 - An interrupted or failed stage restarts from the beginning of that stage. Its inputs survive:
   a failed elevation stage keeps `graph.sqlite`, and the next run starts at `elevations`.
 
