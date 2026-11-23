@@ -20,22 +20,22 @@ from OpenStreetMap, as provided for in section 4.6 of the Open Database License.
    200 m long with an average gradient of at least 5%. Steps-only staircases with
    at least 20 m of gain may be shorter.
 5. Each climb gets a grade-adjusted (flat-equivalent) distance from the GAP model in
-   `pipeline/gap_model.json`.
-6. Optionally, `pipeline.places` names each climb's nearest settlement, enclosing named
-   park or wood, and walking or cycling route.
+   `src/vertfinder_pipeline/gap_model.json`.
+6. Optionally, `vertfinder-pipeline places` names each climb's nearest settlement,
+   enclosing named park or wood, and walking or cycling route.
 
 [docs/processing.md](docs/processing.md) has the full rules and thresholds.
 
 ## Setup
 
-Requires Python 3.13, Node.js 22 (for PMTiles validation in regional builds) and
-[tippecanoe](https://github.com/felt/tippecanoe) for map tiles. `.tool-versions` pins
-the Node.js version for [asdf](https://asdf-vm.com/) users.
+Requires [uv](https://docs.astral.sh/uv/), which installs Python 3.13 and the locked
+dependencies, plus [tippecanoe](https://github.com/felt/tippecanoe) for map tiles.
+Regional builds also need Node.js 22 to validate PMTiles; `.tool-versions` pins it for
+[asdf](https://asdf-vm.com/) users.
 
 ```bash
-python3 -m venv env
-env/bin/pip install -r requirements.txt
-npm install
+uv sync
+npm ci
 ```
 
 ## Usage
@@ -43,32 +43,40 @@ npm install
 Download an extract, for example from [Geofabrik](https://download.geofabrik.de/), then:
 
 ```bash
-env/bin/python -m pipeline --osm-file bristol-latest.osm.pbf --output-dir build
-env/bin/python -m pipeline.places --db build/climbs.db --osm-file bristol-latest.osm.pbf
-env/bin/python -m pipeline --output-dir build --tiles
+uv run vertfinder-pipeline process --osm-file bristol-latest.osm.pbf --output-dir build
+uv run vertfinder-pipeline places --db build/climbs.db --osm-file bristol-latest.osm.pbf
+uv run vertfinder-pipeline tiles --output-dir build
 tippecanoe -o build/gradients.pmtiles -Z10 -z16 --layer=gradients build/gradients-ways.geojson
 ```
 
 Elevation tiles are downloaded on demand into `viewfinder_tiles/`. The default source
 is Viewfinder Panoramas 1″; use `--elevation-source copernicus` for Copernicus DEM
 GLO-30. Missing coverage fails rather than falling back silently. Run
-`env/bin/python -m pipeline --help` for all options.
+`uv run vertfinder-pipeline --help` for every command, and `COMMAND --help` for its options.
 
 For countries or several regions, use the disk-backed [regional builds](docs/regional-builds.md)
-and [assembly](docs/regional-assembly.md):
+and [assembly](docs/regional-assembly.md). They fingerprint the package files, so run them
+from a git checkout:
 
 ```bash
-env/bin/python scripts/build-regions.py --manifest MANIFEST
-env/bin/python scripts/assemble-regions.py --manifest MANIFEST
+uv run vertfinder-pipeline build-regions --manifest MANIFEST
+uv run vertfinder-pipeline assemble-regions --manifest MANIFEST
 ```
 
-## Tests
+## Development
 
 ```bash
-env/bin/python -m unittest discover -s tests -p 'test_*.py'
+uv run pytest
+uv run ruff check . && uv run ruff format --check .
+uv run mypy
 ```
 
-Run tests inside a git checkout, because build fingerprints are taken from tracked files.
+Run the tests inside a git checkout with tippecanoe and Node.js installed. CI runs all
+three checks on every pull request. To run them before each commit, install the hooks:
+
+```bash
+uvx pre-commit install
+```
 
 ## Guides
 

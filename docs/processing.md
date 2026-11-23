@@ -15,11 +15,11 @@ covered outer boundary where neighbouring data cannot complete the bilinear kern
 a nearest-pixel fallback is logged.
 
 ```bash
-env/bin/python -m pipeline --osm-file INPUT --output-dir OUTPUT
+uv run vertfinder-pipeline process --osm-file INPUT --output-dir OUTPUT
 # Optional prefetch (tiles are otherwise fetched on demand):
-env/bin/python -m pipeline --download-elevation --bbox -2.7 51.4 -2.5 51.5
+uv run vertfinder-pipeline download-elevation --bbox -2.7 51.4 -2.5 51.5
 # Copernicus for regions outside Viewfinder 1″ coverage:
-env/bin/python -m pipeline --osm-file INPUT --output-dir OUTPUT --elevation-source copernicus
+uv run vertfinder-pipeline process --osm-file INPUT --output-dir OUTPUT --elevation-source copernicus
 ```
 
 The selected source and valid-sample coverage are printed during processing.
@@ -77,7 +77,7 @@ Changing eligibility rules invalidates any
 
 ## Climb places
 
-`python -m pipeline.places` adds a `climb_places` table (`way_id`, `locality`, `area`,
+`vertfinder-pipeline places` adds a `climb_places` table (`way_id`, `locality`, `area`,
 `route`) to a finished database, so it runs after a local build or regional assembly
 without rebuilding. Pass every OSM extract the database covers with repeated `--osm-file`;
 rerunning replaces the table.

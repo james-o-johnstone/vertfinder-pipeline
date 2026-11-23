@@ -27,7 +27,7 @@ Paths resolve beside the manifest. Source IDs must be unique safe lowercase name
 Use dated HTTPS URLs and pin the provider's byte count and MD5 before acquisition.
 
 ```bash
-env/bin/python scripts/acquire-osm-sources.py --manifest acquisition.json
+uv run vertfinder-pipeline acquire-sources --manifest acquisition.json
 ```
 
 Downloads are sequential and have three network attempts. Partial downloads resume
@@ -44,7 +44,7 @@ for inspection; choose a fresh root after correcting an input pin.
 ## Extract complete ways for an area
 
 ```bash
-env/bin/python scripts/prepare-osm-extract.py \
+uv run vertfinder-pipeline prepare-extract \
   --source sources/illinois.osm.pbf --source sources/indiana.osm.pbf \
   --coverage coverage/chicago.geojson --output extracts/chicago.osm.pbf \
   --expected-timestamp 2026-10-14T20:21:12Z
@@ -85,7 +85,7 @@ Neighbouring extracts usually overlap at their borders. Merge their highway data
 before finding climbs:
 
 ```bash
-env/bin/python scripts/prepare-osm-extract.py \
+uv run vertfinder-pipeline prepare-extract \
   --source sources/united-kingdom.osm.pbf \
   --source sources/ireland-and-northern-ireland.osm.pbf \
   --all-highways --output merged/uk-ireland.osm.pbf \

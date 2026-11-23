@@ -27,7 +27,7 @@ owned-process-group RSS and free disk every second and stops budget-breaching at
 without replacing a completed pointer. These are monitored stops, not kernel hard caps.
 
 ```bash
-env/bin/python scripts/assemble-regions.py --manifest assembly.json
+uv run vertfinder-pipeline assemble-regions --manifest assembly.json
 ```
 
 Input reports must be completed supported-runner builds with matching region IDs,

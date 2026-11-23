@@ -1,14 +1,14 @@
+import json
 import tempfile
 import unittest
-import json
 from pathlib import Path
 from unittest.mock import patch
 
 import osmium
-from pipeline import osm_extract
-from tests.test_coverage_geometry import rectangle
-from tests.osm_fixtures import Collector
 
+from tests.osm_fixtures import Collector
+from tests.test_coverage_geometry import rectangle
+from vertfinder_pipeline import osm_extract, regional_build
 
 TIMESTAMP = '2026-10-14T20:21:12Z'
 
@@ -30,20 +30,26 @@ class OsmExtractTest(unittest.TestCase):
         self.root = Path(self.tmp.name).resolve()
         self.source = self.root / 'source.osm.pbf'
         self.output = self.root / 'prepared.osm.pbf'
-        self.nodes = {1: (0, -2), 2: (0, 2), 3: (0, 0), 4: (0, .1),
-                      5: (1, 1), 6: (2, 2), 7: (3, 3), 8: (4, 4)}
-        self.ways = [(101, [1, 2], {'highway': 'path', 'name': 'Crossing', 'bridge': 'yes'}),
-                     (102, [3, 4], {'highway': 'footway'}),
-                     (103, [5, 6], {'highway': 'path'}),
-                     (104, [7, 8], {'highway': 'path'})]
+        self.nodes = {1: (0, -2), 2: (0, 2), 3: (0, 0), 4: (0, 0.1), 5: (1, 1), 6: (2, 2), 7: (3, 3), 8: (4, 4)}
+        self.ways = [
+            (101, [1, 2], {'highway': 'path', 'name': 'Crossing', 'bridge': 'yes'}),
+            (102, [3, 4], {'highway': 'footway'}),
+            (103, [5, 6], {'highway': 'path'}),
+            (104, [7, 8], {'highway': 'path'}),
+        ]
         write_pbf(self.source, self.nodes, self.ways)
         self.coverage = rectangle(-1, -1, 1, 1)
-        self.coverage['coordinates'].append(rectangle(-.2, -.2, .2, .2)['coordinates'][0])
+        self.coverage['coordinates'].append(rectangle(-0.2, -0.2, 0.2, 0.2)['coordinates'][0])
 
     def prepare(self, sources=None, timestamp=TIMESTAMP):
-        return osm_extract.prepare_osm_extract(sources or [self.source], self.output, self.coverage,
-                                                     context_degrees=0, expected_timestamp=timestamp,
-                                                     min_free_disk_gib=0)
+        return osm_extract.prepare_osm_extract(
+            sources or [self.source],
+            self.output,
+            self.coverage,
+            context_degrees=0,
+            expected_timestamp=timestamp,
+            min_free_disk_gib=0,
+        )
 
     def test_crossing_without_inside_vertex_is_whole_and_hole_is_excluded(self):
         report = self.prepare()
@@ -84,7 +90,7 @@ class OsmExtractTest(unittest.TestCase):
 
     def test_conflicting_shared_node_never_promotes_output(self):
         other = self.root / 'other.osm.pbf'
-        write_pbf(other, {1: (.01, -2), 9: (0, 2)}, [(105, [1, 9], {'highway': 'path'})])
+        write_pbf(other, {1: (0.01, -2), 9: (0, 2)}, [(105, [1, 9], {'highway': 'path'})])
         with self.assertRaisesRegex(ValueError, '[Cc]onflict.*node.*1'):
             self.prepare([self.source, other])
         self.assertFalse(self.output.exists())
@@ -130,7 +136,7 @@ class OsmExtractTest(unittest.TestCase):
         polygon = self.root / 'coverage.json'
         polygon.write_text(json.dumps(self.coverage))
         osm_extract.prepare_osm_extract([self.source], self.output, polygon, 0, TIMESTAMP, 0)
-        real_hash = osm_extract.hash_file
+        real_hash = regional_build.hash_file
         changed = False
 
         def change_coverage(path):
@@ -148,9 +154,14 @@ class OsmExtractTest(unittest.TestCase):
         self.prepare()
         report_path = self.output.with_name(self.output.name + '.report.json')
         original = json.loads(report_path.read_text())
-        for field, value in [('sources', {'wrong': '0' * 64}), ('osm_timestamp', '1900-01-01T00:00:00Z'),
-                             ('coverage', rectangle(10, 10, 11, 11)), ('selected_ways', 999999),
-                             ('context_degrees', 50), ('written_nodes', 999999)]:
+        for field, value in [
+            ('sources', {'wrong': '0' * 64}),
+            ('osm_timestamp', '1900-01-01T00:00:00Z'),
+            ('coverage', rectangle(10, 10, 11, 11)),
+            ('selected_ways', 999999),
+            ('context_degrees', 50),
+            ('written_nodes', 999999),
+        ]:
             with self.subTest(field=field):
                 report_path.write_text(json.dumps({**original, field: value}))
                 with self.assertRaisesRegex(ValueError, 'corrupt|report|provenance'):
@@ -161,7 +172,7 @@ class OsmExtractTest(unittest.TestCase):
     def test_source_replaced_between_header_and_hash_cannot_forge_snapshot(self):
         replacement = self.root / 'replacement.osm.pbf'
         write_pbf(replacement, self.nodes, self.ways, timestamp='2026-10-13T20:21:12Z')
-        real_hash = osm_extract.hash_file
+        real_hash = regional_build.hash_file
         changed = False
 
         def replace_source(path):

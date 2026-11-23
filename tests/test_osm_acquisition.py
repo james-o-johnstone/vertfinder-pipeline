@@ -6,10 +6,11 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 import osmium
-from pipeline import osm_acquisition
 
+from vertfinder_pipeline import osm_acquisition
 
 TIMESTAMP = '2026-10-14T20:21:12Z'
 
@@ -26,7 +27,7 @@ class AcquisitionTest(unittest.TestCase):
             writer.add_node(osmium.osm.mutable.Node(id=1, location=(1, 2)))
         self.body = pbf.read_bytes()
         self.mode = 'range'
-        self.requests = []
+        self.requests: list[Any] = []
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -41,7 +42,7 @@ class AcquisitionTest(unittest.TestCase):
                 self.send_response(206 if start else 200)
                 if start:
                     first = start + 1 if owner.mode == 'bad-range' else start
-                    self.send_header('Content-Range', f'bytes {first}-{len(owner.body)-1}/{len(owner.body)}')
+                    self.send_header('Content-Range', f'bytes {first}-{len(owner.body) - 1}/{len(owner.body)}')
                 self.send_header('Content-Length', str(len(owner.body) - start))
                 self.end_headers()
                 if owner.mode == 'disconnect' and len(owner.requests) == 1:
@@ -57,8 +58,12 @@ class AcquisitionTest(unittest.TestCase):
         self.addCleanup(thread.join)
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
-        self.source = {'id': 'fixture', 'url': f'http://127.0.0.1:{server.server_port}/fixture-261014.osm.pbf',
-                       'bytes': len(self.body), 'md5': hashlib.md5(self.body).hexdigest()}
+        self.source = {
+            'id': 'fixture',
+            'url': f'http://127.0.0.1:{server.server_port}/fixture-261014.osm.pbf',
+            'bytes': len(self.body),
+            'md5': hashlib.md5(self.body).hexdigest(),
+        }
         self.output = self.root / 'inputs'
 
     def acquire(self, timestamp=TIMESTAMP):
@@ -91,8 +96,9 @@ class AcquisitionTest(unittest.TestCase):
         header.set('osmosis_replication_timestamp', TIMESTAMP)
         with osmium.SimpleWriter(str(pbf), header=header) as writer:
             for identifier in range(1, 2501):
-                writer.add_node(osmium.osm.mutable.Node(id=identifier, location=(1, 2),
-                                                        tags={'noise': os.urandom(64).hex()}))
+                writer.add_node(
+                    osmium.osm.mutable.Node(id=identifier, location=(1, 2), tags={'noise': os.urandom(64).hex()})
+                )
         self.body = pbf.read_bytes()
         self.source.update(bytes=len(self.body), md5=hashlib.md5(self.body).hexdigest())
         self.mode = 'disconnect'
@@ -142,8 +148,13 @@ class AcquisitionTest(unittest.TestCase):
     def test_manifest_cannot_be_overwritten_by_its_own_report(self):
         self.output.mkdir()
         manifest = self.output / 'fixture.report.json'
-        config = {'version': 1, 'output_root': '.', 'expected_timestamp': TIMESTAMP,
-                  'min_free_disk_gib': 0, 'sources': [self.source]}
+        config = {
+            'version': 1,
+            'output_root': '.',
+            'expected_timestamp': TIMESTAMP,
+            'min_free_disk_gib': 0,
+            'sources': [self.source],
+        }
         manifest.write_text(json.dumps(config))
         before = manifest.read_bytes()
         with self.assertRaisesRegex(ValueError, '[Mm]anifest'):

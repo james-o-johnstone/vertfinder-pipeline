@@ -3,7 +3,7 @@ import tempfile
 from unittest.mock import patch
 
 from tests import test_way_chaining as reference
-from pipeline.way_chaining import chain_ways
+from vertfinder_pipeline.way_chaining import chain_ways
 
 
 class DiskChainCases(reference.ChainWaysTest):
@@ -11,7 +11,8 @@ class DiskChainCases(reference.ChainWaysTest):
         super().setUp()
 
         def checked(ways):
-            from pipeline.disk_chaining import chain_ways_on_disk
+            from vertfinder_pipeline.disk_chaining import chain_ways_on_disk
+
             with tempfile.TemporaryDirectory() as directory:
                 try:
                     expected = chain_ways(ways)
@@ -28,9 +29,14 @@ class DiskChainCases(reference.ChainWaysTest):
         self.addCleanup(replacement.stop)
 
     def test_order_and_batch_size_do_not_change_outputs(self):
-        from pipeline.disk_chaining import chain_ways_on_disk
-        ways = [reference._way(1, [2, 3]), reference._way(2, [2, 1]),
-                reference._way(3, [4, 3]), reference._way(10, [3, 5])]
+        from vertfinder_pipeline.disk_chaining import chain_ways_on_disk
+
+        ways = [
+            reference._way(1, [2, 3]),
+            reference._way(2, [2, 1]),
+            reference._way(3, [4, 3]),
+            reference._way(10, [3, 5]),
+        ]
         expected = chain_ways(ways)
         for batch_size in (1, 4096):
             random.Random(batch_size).shuffle(ways)
@@ -44,7 +50,13 @@ class DiskChainCases(reference.ChainWaysTest):
     def test_generated_networks_match_reference(self):
         randomizer = random.Random(130)
         for _ in range(20):
-            ways = [reference._way(i, [randomizer.randrange(12) for _ in range(randomizer.randrange(2, 7))],
-                                   name=randomizer.choice(['', 'Oak', 'Birch']),
-                                   highway=randomizer.choice(['path', 'steps', 'residential'])) for i in range(1, 25)]
+            ways = [
+                reference._way(
+                    i,
+                    [randomizer.randrange(12) for _ in range(randomizer.randrange(2, 7))],
+                    name=randomizer.choice(['', 'Oak', 'Birch']),
+                    highway=randomizer.choice(['path', 'steps', 'residential']),
+                )
+                for i in range(1, 25)
+            ]
             self.assertEqual(reference.chain_ways(ways), chain_ways(ways))
