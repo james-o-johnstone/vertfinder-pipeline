@@ -35,23 +35,13 @@ class ElevationSourceDispatchTest(unittest.TestCase):
         self.cache.mkdir()
         write_tile(self.cache)
         (self.cache / 'N51W003.hgt').write_bytes(np.full((3601, 3601), 15, dtype='>i2').tobytes())
-        self.legacy = write_tile(self.root, values=((99, -9999), (99, 99)), nodata=-9999)
-        self.elev_patch = patch.object(process, 'ELEV_FILE', self.legacy)
-        self.elev_patch.start()
-        self.addCleanup(self.elev_patch.stop)
 
-    def test_unspecified_source_uses_viewfinder_even_with_legacy_raster(self):
+    def test_unspecified_source_uses_viewfinder(self):
         heights = process.lookup_elevations([51.5], [-2.5], cache_dir=self.cache)
         np.testing.assert_array_equal(heights, [15.0])
 
-    def test_explicit_skadi_preserves_legacy_nearest_and_nodata_contract(self):
-        heights = process.lookup_elevations([51.75, 51.75], [-2.75, -2.25], source='skadi')
-        self.assertEqual(heights[0], 99)
-        self.assertTrue(np.isnan(heights[1]))
-        self.assertEqual(heights.dtype, np.float32)
-
     def test_parser_default_and_explicit_cache_reach_real_sampler(self):
-        args = process.build_parser().parse_args(['--elevation-cache', str(self.cache)])
+        args = process.build_parser().parse_args(['--osm-file', 'input.osm', '--elevation-cache', str(self.cache)])
         self.assertEqual(args.elevation_source, 'viewfinder')
         heights = process.lookup_elevations([51.5], [-2.5], source=args.elevation_source,
                                           cache_dir=args.elevation_cache)
@@ -60,41 +50,40 @@ class ElevationSourceDispatchTest(unittest.TestCase):
     def test_invalid_source_is_rejected_by_parser_and_public_api(self):
         with redirect_stdout(StringIO()), patch('sys.stderr', new=StringIO()):
             with self.assertRaises(SystemExit):
-                process.build_parser().parse_args(['--elevation-source', 'other'])
+                process.build_parser().parse_args(['--osm-file', 'input.osm', '--elevation-source', 'other'])
         with self.assertRaises(ValueError):
             process.lookup_elevations([51.5], [-2.5], source='other')
         with self.assertRaises(ValueError):
-            process.download_elevation(source='other')
+            process.download_elevation((-3, 51, -2, 52), source='other')
+
+    def test_a_mode_is_required(self):
+        for argv in ([], ['--output-dir', str(self.root)], ['--osm-file', 'input.osm', '--tiles']):
+            with self.subTest(argv=argv), patch('sys.stderr', new=StringIO()), self.assertRaises(SystemExit):
+                process.main(argv)
+
+    def test_download_requires_a_bbox(self):
+        with patch('sys.stderr', new=StringIO()), self.assertRaises(SystemExit):
+            process.main(['--download-elevation', '--elevation-cache', str(self.cache)])
 
     def test_explicit_copernicus_download_command_writes_only_its_cache(self):
         new_cache = self.root / 'downloaded'
         fixture = next(self.cache.glob('*.tif')).read_bytes()
-        with patch.object(process, 'ELEV_BOUNDS', (-2.9, 51.1, -2.1, 51.9)):
-            with patch('pipeline.elevation_sources.requests.get', return_value=response(fixture)):
-                process.main(['--download-elevation', '--elevation-source', 'copernicus', '--elevation-cache', str(new_cache)])
+        with patch('pipeline.elevation_sources.requests.get', return_value=response(fixture)):
+            process.main(['--download-elevation', '--bbox', '-2.9', '51.1', '-2.1', '51.9',
+                          '--elevation-source', 'copernicus', '--elevation-cache', str(new_cache)])
         self.assertEqual(len(list(new_cache.glob('*.tif'))), 1)
         np.testing.assert_array_equal(process.lookup_elevations([51.5], [-2.5], source='copernicus', cache_dir=new_cache), [15])
 
-    def test_explicit_skadi_download_command_reuses_existing_legacy_raster(self):
-        unused_cache = self.root / 'unused'
-        with patch('pipeline.process.requests.get', side_effect=AssertionError('cached Skadi used HTTP')):
-            process.main(['--download-elevation', '--elevation-source', 'skadi',
-                          '--elevation-cache', str(unused_cache)])
-        self.assertFalse(unused_cache.exists())
-
-    def test_default_build_without_legacy_raster_uses_selected_cache(self):
-        self.legacy.unlink()
+    def test_default_build_uses_viewfinder_cache(self):
+        osm = self.root / 'input.osm'
+        osm.touch()
         way = {**_way(1), 'nodes': [0, 1]}
-        out = self.root / 'gradients.geojson'
-        db = self.root / 'climbs.db'
         with patch.object(process, 'extract_ways', return_value=([way], [51.5, 51.5], [-2.5, -2.49])):
-            with patch.object(process, 'OUT_GEOJSON', out), patch.object(process, 'OUT_CLIMBS_DB', db):
-                with redirect_stdout(StringIO()) as log:
-                    process.main(['--skip-download', '--elevation-cache', str(self.cache)])
+            with redirect_stdout(StringIO()) as log:
+                process.main(['--osm-file', str(osm), '--output-dir', str(self.root / 'out'),
+                              '--elevation-cache', str(self.cache)])
         self.assertIn('Viewfinder', log.getvalue())
-        self.assertEqual(json.loads(out.read_text())['features'][0]['properties']['gradient'], 0.0)
-        self.assertTrue(db.exists())
-        self.assertFalse(self.legacy.exists())
+        self.assertTrue((self.root / 'out' / 'climbs.db').exists())
 
 
 class ProcessorFixture(unittest.TestCase):
@@ -110,7 +99,7 @@ class ProcessorFixture(unittest.TestCase):
                              [{'id': 101, 'nodes': [1, 2, 3], 'tags': {'highway': 'path'}}])
 
     def run_build(self, output, *options):
-        with redirect_stdout(StringIO()), patch('pipeline.process.requests.get', side_effect=AssertionError('unexpected HTTP')):
+        with redirect_stdout(StringIO()), patch('pipeline.elevation_sources.requests.get', side_effect=AssertionError('unexpected HTTP')):
             process.main(['--osm-file', str(self.osm), '--output-dir', str(output),
                           '--elevation-source', 'copernicus', '--elevation-cache', str(self.cache), *options])
 
@@ -123,7 +112,7 @@ class ProcessorFixture(unittest.TestCase):
 class ProcessorPathTest(ProcessorFixture):
     def test_tile_output_alias_cannot_overwrite_database(self):
         output = self.root / 'build'
-        self.run_build(output, '--database-only')
+        self.run_build(output)
         database = output / 'climbs.db'
         before = database.read_bytes()
         (output / 'gradients-ways.geojson').symlink_to(database)
@@ -131,16 +120,16 @@ class ProcessorPathTest(ProcessorFixture):
             process.main(['--output-dir', str(output), '--tiles'])
         self.assertEqual(database.read_bytes(), before)
 
-    def test_hardlinked_segment_output_cannot_overwrite_osm(self):
+    def test_hardlinked_database_cannot_overwrite_osm(self):
         output = self.root / 'build'
         output.mkdir()
-        (output / 'gradients.geojson').hardlink_to(self.osm)
+        (output / 'climbs.db').hardlink_to(self.osm)
         before = self.osm.read_bytes()
         with self.assertRaises(ValueError):
             self.run_build(output)
         self.assertEqual(self.osm.read_bytes(), before)
 
-    def test_public_writers_reject_output_database_collision(self):
+    def test_tile_writer_rejects_output_database_collision(self):
         database = self.root / 'climbs.db'
         db = process.open_climbs_db(database)
         db.close()
@@ -148,43 +137,30 @@ class ProcessorPathTest(ProcessorFixture):
         with self.assertRaises(ValueError):
             process.build_way_tiles_geojson(database, database)
         self.assertEqual(database.read_bytes(), before)
-        with self.assertRaises(ValueError):
-            process.build_geojson([], [], [], [], db_path=database, out_path=database)
-        self.assertEqual(database.read_bytes(), before)
 
-    def test_explicit_local_input_and_output_are_isolated_without_mutating_defaults(self):
-        original = (process.OSM_FILE, process.OUT_CLIMBS_DB, process.OUT_GEOJSON, process.ELEV_FILE)
+    def test_separate_output_directories_are_isolated(self):
         first, second = self.root / 'first', self.root / 'second'
         self.run_build(first)
-        self.run_build(second, '--database-only')
-        self.assertEqual(original, (process.OSM_FILE, process.OUT_CLIMBS_DB, process.OUT_GEOJSON, process.ELEV_FILE))
-        self.assertTrue((first / 'gradients.geojson').is_file())
-        self.assertFalse((second / 'gradients.geojson').exists())
+        self.run_build(second)
+        self.assertEqual(process.OUT_CLIMBS_DB, Path('climbs.db'))
         self.assertEqual(self.rows(first), self.rows(second))
         self.assertEqual(len(self.rows(first)['climbs']), 1)
 
-    def test_tile_and_recompute_modes_use_selected_output_directory(self):
+    def test_tile_mode_uses_selected_output_directory(self):
         output = self.root / 'build'
-        self.run_build(output, '--database-only')
+        self.run_build(output)
         with redirect_stdout(StringIO()):
             process.main(['--output-dir', str(output), '--tiles'])
-            process.main(['--output-dir', str(output), '--recompute-avg-grad'])
         data = json.loads((output / 'gradients-ways.geojson').read_text())
         self.assertEqual(len(data['features']), 1)
         self.assertEqual(str(data['features'][0]['properties']['wayId']), '101')
-
-    def test_explicit_skadi_raster_path_is_used_without_changing_global(self):
-        output = self.root / 'legacy'
-        self.run_build(output, '--database-only', '--elevation-source', 'skadi',
-                       '--elevation-raster', str(self.raster))
-        self.assertEqual(self.rows(output)['climbs'], [])
 
     def test_source_output_alias_is_rejected_before_source_deletion(self):
         source = self.root / 'climbs.db'
         source.write_bytes(self.osm.read_bytes())
         original = source.read_bytes()
         with self.assertRaises((ValueError, SystemExit)), redirect_stdout(StringIO()):
-            process.main(['--osm-file', str(source), '--output-dir', str(self.root), '--database-only'])
+            process.main(['--osm-file', str(source), '--output-dir', str(self.root)])
         self.assertEqual(source.read_bytes(), original)
 
     def test_missing_explicit_input_does_not_create_outputs(self):
@@ -194,23 +170,21 @@ class ProcessorPathTest(ProcessorFixture):
         self.assertFalse(output.exists())
 
 
-class DatabaseOnlyParityTest(ProcessorFixture):
-    def test_nonqualifying_and_disconnected_ways_have_database_parity(self):
+class ProcessorBuildTest(ProcessorFixture):
+    def test_nonqualifying_and_disconnected_ways(self):
         write_osm(self.osm, {1: (51.5, -2.7), 2: (51.5, -2.696),
                              3: (51.6, -2.7), 4: (51.6, -2.696),
                              5: (51.55, -2.7), 6: (51.55, -2.6999)},
                   [{'id': 101, 'nodes': [1, 2], 'tags': {'highway': 'path'}},
                    {'id': 102, 'nodes': [3, 4], 'tags': {'highway': 'path'}},
                    {'id': 103, 'nodes': [5, 6], 'tags': {'highway': 'path'}}])
-        first, second = self.root / 'first', self.root / 'second'
-        self.run_build(first)
-        self.run_build(second, '--database-only')
-        self.assertEqual(self.rows(first), self.rows(second))
-        self.assertEqual(len(self.rows(second)['climbs']), 2)
+        self.run_build(self.root / 'build')
+        self.assertEqual(len(self.rows(self.root / 'build')['climbs']), 2)
 
     def test_zero_qualifying_hills_emits_valid_empty_database(self):
-        self.run_build(self.root / 'flat', '--database-only', '--elevation-source', 'skadi',
-                       '--elevation-raster', str(self.raster))
+        self.raster.unlink()
+        write_tile(self.cache, values=((0, 0), (0, 0)))
+        self.run_build(self.root / 'flat')
         self.assertEqual(self.rows(self.root / 'flat')['climbs'], [])
 
 
@@ -359,14 +333,14 @@ class RawWayFeaturesTest(unittest.TestCase):
         ):
             with self.subTest(longitudes=longitudes):
                 way = {**_way(1), 'nodes': list(range(len(longitudes)))}
-                features = process._way_features_raw(way, [0.0] * len(longitudes), longitudes, elevations)
+                features = process._way_features(way, [0.0] * len(longitudes), longitudes, elevations)
                 self.assertEqual(len(features), expected_count)
                 self.assertEqual([feature['properties']['gradient'] for feature in features], [9.0] * expected_count)
                 self.assertEqual(features[0]['geometry']['coordinates'][0], [0.0, 0.0])
                 self.assertEqual(features[-1]['geometry']['coordinates'][-1], [longitudes[-1], 0.0])
 
     def test_way_with_only_zero_length_segments_has_no_features(self):
-        features = process._way_features_raw(_way(1), [0.0] * 3, [0.0] * 3, [10.0] * 3)
+        features = process._way_features(_way(1), [0.0] * 3, [0.0] * 3, [10.0] * 3)
         self.assertEqual(features, [])
 
 
@@ -411,30 +385,6 @@ class AnnotateWayStatsTest(unittest.TestCase):
         for f in features:
             self.assertEqual(f['properties']['wayGapDist'], round(1.46 * dists[0] + dists[1], 1))
         self.assertAlmostEqual(features[0]['properties']['wayGapDist'], 246.0, delta=0.5)
-
-
-class RecomputeAvgGradsTest(unittest.TestCase):
-    def test_rewrites_climbs_avg_grad_from_stored_segments(self):
-        tmp = Path(tempfile.mkdtemp())
-        db = process.open_climbs_db(tmp / 'climbs.db')
-        w = _way('55_1')
-        features = [
-            process._make_feature([[-2.6000, 51.45], [-2.6004, 51.45]], 10.0, w),
-            process._make_feature([[-2.6004, 51.45], [-2.6008, 51.45]], -10.0, w),
-        ]
-        process._annotate_way_stats(features)
-        process.write_climb_row(db, features, w, NODE_LAT, NODE_LON)
-        db.execute("UPDATE climbs SET avg_grad = 10.0 WHERE way_id = '55_1'")
-        db.commit()
-        db.close()
-
-        updated = process.recompute_avg_grads(tmp / 'climbs.db')
-
-        db = sqlite3.connect(tmp / 'climbs.db')
-        (avg_grad,) = db.execute("SELECT avg_grad FROM climbs WHERE way_id = '55_1'").fetchone()
-        db.close()
-        self.assertEqual(updated, 1)
-        self.assertEqual(avg_grad, 0.0)
 
 
 class BuildWayTilesGeojsonTest(unittest.TestCase):
@@ -582,8 +532,8 @@ class SourceExtractionTest(unittest.TestCase):
 
     def extract(self, nodes, ways, bbox=None):
         write_osm(self.path, nodes, ways)
-        with patch.object(process, 'OSM_FILE', self.path), redirect_stdout(StringIO()):
-            return process.extract_ways(bbox=bbox)
+        with redirect_stdout(StringIO()):
+            return process.extract_ways(self.path, bbox=bbox)
 
     def test_real_osm_preserves_large_ids_and_distinct_same_coordinate_nodes(self):
         ways, lat, lon = self.extract(
@@ -652,8 +602,8 @@ class SourceExtractionTest(unittest.TestCase):
     def test_invalid_osm_preserves_parse_failure(self):
         self.path.write_text('<osm version="0.6"><way')
         with self.assertRaisesRegex(SystemExit, 'Failed to parse OSM file'):
-            with patch.object(process, 'OSM_FILE', self.path), redirect_stdout(StringIO()):
-                process.extract_ways()
+            with redirect_stdout(StringIO()):
+                process.extract_ways(self.path)
 
 
 class HighwayOfTest(unittest.TestCase):
@@ -722,8 +672,8 @@ class JoiningIntegrationTest(unittest.TestCase):
     def parse(self, nodes, ways, bbox=None):
         with tempfile.TemporaryDirectory() as temporary:
             path = write_osm(Path(temporary) / 'fixture.osm', nodes, ways)
-            with patch.object(process, 'OSM_FILE', path), redirect_stdout(StringIO()):
-                return process.extract_ways(bbox=bbox)
+            with redirect_stdout(StringIO()):
+                return process.extract_ways(path, bbox=bbox)
 
     def test_short_paths_and_steps_form_one_qualifying_coastal_climb(self):
         ways, latitudes, longitudes = self.parse(
@@ -735,7 +685,7 @@ class JoiningIntegrationTest(unittest.TestCase):
         merged = process.merge_connected_ways(ways)
         self.assertEqual(len(merged), 1)
         self.assertEqual({part['way_id'] for part in merged[0]['source_parts']}, {100, 101, 103})
-        features = process._way_features_raw(merged[0], latitudes, longitudes, [0, 8, 11, 19])
+        features = process._way_features(merged[0], latitudes, longitudes, [0, 8, 11, 19])
         process._annotate_way_stats(features)
         properties = features[0]['properties']
         self.assertAlmostEqual(properties['wayDist'], 230.2, places=1)
@@ -757,14 +707,14 @@ class JoiningIntegrationTest(unittest.TestCase):
              {'id': 103, 'nodes': [3, 4], 'tags': {'highway': 'path'}}])
         elevations = [0, 12, 26.4, 40]
         for way in ways:
-            features = process._way_features_raw(way, latitudes, longitudes, elevations)
+            features = process._way_features(way, latitudes, longitudes, elevations)
             process._annotate_way_stats(features)
             properties = features[0]['properties']
             self.assertFalse(process.meets_climb_minimum(properties['wayDist'], properties['wayAvgGrad']))
         merged = process.merge_connected_ways(ways)
         self.assertEqual(len(merged), 1)
         self.assertEqual([part['way_id'] for part in merged[0]['source_parts']], [101, 102, 103])
-        features = process._way_features_raw(merged[0], latitudes, longitudes, elevations)
+        features = process._way_features(merged[0], latitudes, longitudes, elevations)
         process._annotate_way_stats(features)
         properties = features[0]['properties']
         self.assertAlmostEqual(properties['wayDist'], 500.4, places=1)
@@ -790,7 +740,7 @@ class JoiningIntegrationTest(unittest.TestCase):
         for way in process.split_ways_at_direction_changes(ways, elevations):
             edges = [(min(a, b), max(a, b)) for a, b in zip(way['nodes'], way['nodes'][1:]) if a != b]
             self.assertEqual(len(edges), len(set(edges)))
-            features = process._way_features_raw(way, latitudes, longitudes, elevations)
+            features = process._way_features(way, latitudes, longitudes, elevations)
             process._annotate_way_stats(features)
             properties = features[0]['properties']
             if process.meets_climb_minimum(properties['wayDist'], properties['wayAvgGrad']):
@@ -849,7 +799,7 @@ class JoiningIntegrationTest(unittest.TestCase):
             db = process.open_climbs_db(path / 'climbs.db')
             try:
                 for way in children:
-                    features = process._way_features_raw(way, latitudes, longitudes, elevations)
+                    features = process._way_features(way, latitudes, longitudes, elevations)
                     process._annotate_way_stats(features)
                     process.write_climb_row(db, features, way, latitudes, longitudes)
                 db.commit()
@@ -964,26 +914,25 @@ class TrimWaysToClimbCoresTest(unittest.TestCase):
         self.assertAlmostEqual(dist_m, 400, delta=2)
         self.assertAlmostEqual(avg_grad, 10, delta=0.1)
 
-    def _stored_climbs(self, elevations, min_segment_m, step_lat=STEP_LAT):
+    def _stored_climbs(self, elevations, step_lat=STEP_LAT):
         way, lat, lon, elev = _profile_way(elevations, step_lat=step_lat)
         with tempfile.TemporaryDirectory() as temporary, redirect_stdout(StringIO()):
             db_path = Path(temporary) / 'climbs.db'
-            pieces = process.trim_ways_to_climb_cores([way], lat, lon, elev, min_segment_m=min_segment_m)
-            process.build_climbs_database(pieces, lat, lon, elev, db_path, min_segment_m=min_segment_m)
+            pieces = process.trim_ways_to_climb_cores([way], lat, lon, elev)
+            process.build_climbs_database(pieces, lat, lon, elev, db_path)
             with closing(sqlite3.connect(db_path)) as db:
                 stored = sorted(row[0] for row in db.execute('SELECT way_id FROM climbs'))
         return sorted(p['id'] for p in pieces if p.get('climb', True)), stored
 
     def test_every_kept_core_is_stored(self):
         rng = random.Random(7)
-        for min_segment_m in (None, 50, 100):
-            for _ in range(60):
-                elevations = [0.0]
-                for _ in range(rng.randint(5, 60)):
-                    elevations.append(elevations[-1] + rng.uniform(-1.5, 4.0))
-                with self.subTest(min_segment_m=min_segment_m, elevations=elevations):
-                    kept, stored = self._stored_climbs(elevations, min_segment_m, rng.uniform(10, 60) / 111_194.93)
-                    self.assertEqual(kept, stored)
+        for _ in range(60):
+            elevations = [0.0]
+            for _ in range(rng.randint(5, 60)):
+                elevations.append(elevations[-1] + rng.uniform(-1.5, 4.0))
+            with self.subTest(elevations=elevations):
+                kept, stored = self._stored_climbs(elevations, rng.uniform(10, 60) / 111_194.93)
+                self.assertEqual(kept, stored)
 
     def test_long_gentle_road_trims_quickly(self):
         started = time.monotonic()
@@ -991,36 +940,3 @@ class TrimWaysToClimbCoresTest(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 2)
         self.assertEqual([p.get('climb', True) for p in pieces], [False])
 
-    def test_long_gentle_merged_road_trims_quickly(self):
-        way, lat, lon, elev = _profile_way([i * 1.0 for i in range(1601)], step_lat=25 / 111_194.93)
-        for merge in (50, 100):
-            with self.subTest(merge=merge), redirect_stdout(StringIO()):
-                started = time.monotonic()
-                parts = process.trim_ways_to_climb_cores([way], lat, lon, elev, min_segment_m=merge)
-                self.assertLess(time.monotonic() - started, 2)
-                self.assertFalse(any(p.get('climb', True) for p in parts))
-
-    def test_merged_core_and_storage_are_direction_stable(self):
-        distances = np.array([0, 75, 100, 150, 225, 275, 350, 425], dtype=float)
-        lat = np.zeros(len(distances))
-        lon = distances / 6371000 * 180 / np.pi
-        elevations = np.array([0, 2, 6, 9, 13, 15, 15, 15], dtype=float)
-        recorded = []
-        for reverse in (False, True):
-            way = _source_way(7, list(range(8)), name='Merged')
-            if reverse:
-                way['nodes'] = list(reversed(way['nodes']))
-                way['source_parts'][0]['reversed'] = True
-            with tempfile.TemporaryDirectory() as directory, redirect_stdout(StringIO()):
-                parts = process.trim_ways_to_climb_cores([way], lat, lon, elevations, min_segment_m=100)
-                climbs = [p for p in parts if p.get('climb', True)]
-                self.assertEqual(len(climbs), 1)
-                source = climbs[0]['source_parts'][0]
-                self.assertEqual((source['source_start'], source['source_end']), (1, 5))
-                database = Path(directory) / 'climbs.db'
-                process.build_climbs_database(parts, lat, lon, elevations, database, min_segment_m=100)
-                with closing(sqlite3.connect(database)) as db:
-                    stats = db.execute('SELECT dist_m,avg_grad FROM climbs').fetchall()
-                recorded.append((sorted(climbs[0]['nodes']), stats))
-        self.assertEqual(recorded[0], recorded[1])
-        self.assertEqual(recorded[0], ([1, 2, 3, 4, 5], [(200.0, 7.3)]))

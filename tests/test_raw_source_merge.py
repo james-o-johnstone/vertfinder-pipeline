@@ -4,9 +4,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from pipeline import launch_extract
+from pipeline import osm_extract
 from tests.test_coverage_geometry import rectangle
-from tests.test_launch_extract import TIMESTAMP, write_pbf
+from tests.test_osm_extract import TIMESTAMP, write_pbf
 from tests.osm_fixtures import Collector
 
 
@@ -26,7 +26,7 @@ class RawSourceMergeTest(unittest.TestCase):
         write_pbf(self.source, self.nodes, self.ways)
 
     def prepare(self, sources=None, **options):
-        return launch_extract.prepare_launch_extract(sources or [self.source], self.output,
+        return osm_extract.prepare_osm_extract(sources or [self.source], self.output,
                     expected_timestamp=TIMESTAMP, min_free_disk_gib=0, all_highways=True, **options)
 
     def test_raw_union_retains_all_highways_and_references_without_location_index(self):
@@ -80,7 +80,7 @@ class RawSourceMergeTest(unittest.TestCase):
         self.assertFalse(self.output.exists())
 
     def test_recipe_edit_during_extraction_cannot_promote_output(self):
-        original = launch_extract.hash_file
+        original = osm_extract.hash_file
         source_reads = 0
         changed = False
         def hash_recipe(path):
@@ -90,10 +90,10 @@ class RawSourceMergeTest(unittest.TestCase):
                 source_reads += 1
                 if source_reads == 2:
                     changed = True
-            if changed and Path(path).name == 'launch_extract.py':
+            if changed and Path(path).name == 'osm_extract.py':
                 return 'f' * 64
             return digest
-        with patch('pipeline.launch_extract.hash_file', side_effect=hash_recipe):
+        with patch('pipeline.osm_extract.hash_file', side_effect=hash_recipe):
             with self.assertRaisesRegex(ValueError, '[Pp]roducer|recipe'):
                 self.prepare()
         self.assertFalse(self.output.exists())

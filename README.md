@@ -28,8 +28,9 @@ from OpenStreetMap, as provided for in section 4.6 of the Open Database License.
 
 ## Setup
 
-Requires Python 3.13, Node.js 22 (for PMTiles validation) and
-[tippecanoe](https://github.com/felt/tippecanoe) for map tiles.
+Requires Python 3.13, Node.js 22 (for PMTiles validation in regional builds) and
+[tippecanoe](https://github.com/felt/tippecanoe) for map tiles. `.tool-versions` pins
+the Node.js version for [asdf](https://asdf-vm.com/) users.
 
 ```bash
 python3 -m venv env
@@ -39,17 +40,27 @@ npm install
 
 ## Usage
 
+Download an extract, for example from [Geofabrik](https://download.geofabrik.de/), then:
+
 ```bash
-env/bin/python -m pipeline --help
-env/bin/python -m pipeline --osm-file INPUT --skip-download --output-dir OUTPUT --elevation-cache CACHE
-env/bin/python -m pipeline.places --db OUTPUT/climbs.db --osm-file INPUT [--osm-file INPUT ...]
+env/bin/python -m pipeline --osm-file bristol-latest.osm.pbf --output-dir build
+env/bin/python -m pipeline.places --db build/climbs.db --osm-file bristol-latest.osm.pbf
+env/bin/python -m pipeline --output-dir build --tiles
+tippecanoe -o build/gradients.pmtiles -Z10 -z16 --layer=gradients build/gradients-ways.geojson
+```
+
+Elevation tiles are downloaded on demand into `viewfinder_tiles/`. The default source
+is Viewfinder Panoramas 1″; use `--elevation-source copernicus` for Copernicus DEM
+GLO-30. Missing coverage fails rather than falling back silently. Run
+`env/bin/python -m pipeline --help` for all options.
+
+For countries or several regions, use the disk-backed [regional builds](docs/regional-builds.md)
+and [assembly](docs/regional-assembly.md):
+
+```bash
 env/bin/python scripts/build-regions.py --manifest MANIFEST
 env/bin/python scripts/assemble-regions.py --manifest MANIFEST
 ```
-
-The default elevation source is Viewfinder Panoramas 1″. Copernicus DEM GLO-30 is
-available with `--elevation-source copernicus`. Missing coverage fails rather than
-falling back silently.
 
 ## Tests
 
@@ -63,8 +74,8 @@ Run tests inside a git checkout, because build fingerprints are taken from track
 
 | Guide | Contents |
 |---|---|
-| [Processing and eligibility](docs/processing.md) | Elevation sources, processor commands, joining and trail rules |
-| [Launch inputs](docs/launch-inputs.md) | Pinned downloads and whole-way source preparation |
+| [Processing and eligibility](docs/processing.md) | Elevation sources, climb shape, joining and trail rules, outputs |
+| [OSM inputs](docs/osm-inputs.md) | Pinned downloads, whole-way extracts and merging overlapping sources |
 | [Processing groups](docs/processing-groups.md) | Graph-disjoint grouping and ownership validation |
 | [Regional builds](docs/regional-builds.md) | Disk-backed builds, resource limits, validation, reuse and checkpoints |
 | [Regional assembly](docs/regional-assembly.md) | Combining validated regional databases and tiles |

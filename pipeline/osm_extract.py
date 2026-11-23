@@ -15,7 +15,7 @@ from shapely.prepared import prep
 
 from . import process
 from .coverage_geometry import Geometry
-from .launch_acquisition import osm_timestamp
+from .osm_acquisition import osm_timestamp
 from .regional_build import _check_disk, _finite, atomic_json, hash_file, read_json, validate_coverage
 
 
@@ -66,11 +66,11 @@ def extract_fingerprint(source_hashes, coverage, context_degrees, timestamp, all
                      'all_highways': all_highways, 'osm_timestamp': timestamp, 'python': sys.version,
                      'versions': {name: importlib.metadata.version(name) for name in ('osmium', 'shapely')},
                      'code': {name: hash_file(Path(__file__).with_name(name)) for name in
-                              ('launch_extract.py', 'coverage_geometry.py', 'launch_acquisition.py')}}
+                              ('osm_extract.py', 'coverage_geometry.py', 'osm_acquisition.py')}}
     return hashlib.sha256(json.dumps(configuration, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
-def prepare_launch_extract(sources, output, coverage=None, context_degrees=None,
+def prepare_osm_extract(sources, output, coverage=None, context_degrees=None,
                            expected_timestamp=None, min_free_disk_gib=30, *, all_highways=False):
     if not sources or len(set(map(str, sources))) != len(sources):
         raise ValueError('Distinct local source paths are required')
@@ -103,7 +103,7 @@ def prepare_launch_extract(sources, output, coverage=None, context_degrees=None,
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
-            raise RuntimeError('Another launch extraction is active') from error
+            raise RuntimeError('Another OSM extraction is active') from error
         if product is not None and (product.is_empty() or product._geometry.geom_type not in ('Polygon', 'MultiPolygon')):
             raise ValueError('Nonempty polygon coverage is required')
         timestamps = [osm_timestamp(source) for source in sources]

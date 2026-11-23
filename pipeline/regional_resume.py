@@ -34,38 +34,9 @@ def sampling_signature():
             **{name: hashlib.sha256(inspect.getsource(function).encode()).hexdigest() for name, function in functions.items()}}
 
 
-def _sampling_provenance(record, report):
-    current = sampling_signature()
-    original = report.get('sampling_signature')
-    if original == current:
-        return
-    if original is not None:
+def _sampling_provenance(report):
+    if report.get('sampling_signature') != sampling_signature():
         raise ValueError('Checkpoint original sampling implementation changed')
-    if record['source_hashes'].get('pipeline/elevation_sources.py') == current['implementation']:
-        return
-    transition = record.get('sampling_transition', {})
-    if transition.get('kind') != 'cache-only-v1':
-        raise ValueError('Legacy checkpoint requires pinned sampling equivalence evidence')
-    old_path, evidence_path = Path(transition['checkpoint']), Path(transition['evidence'])
-    if rb.hash_file(old_path) != transition['checkpoint_sha256']:
-        raise ValueError('Sampling equivalence checkpoint digest changed')
-    if rb.hash_file(evidence_path) != transition['evidence_sha256']:
-        raise ValueError('Sampling equivalence evidence digest changed')
-    old = rb.read_json(old_path)
-    core = {name: value for name, value in current.items()
-            if name not in ('implementation', 'band_for', 'sampler_sample')}
-    if old.get('status') != 'ready' or old.get('sampling_signature') != core:
-        raise ValueError('Legacy checkpoint interpolation math is incompatible')
-    for field in ('attempt', 'source_hashes', 'graph_sha256', 'report_sha256', 'request_sha256',
-                  'unique_nodes', 'valid_elevation_nodes', 'joined_ways'):
-        if old.get(field) != record[field]:
-            raise ValueError('Sampling equivalence refers to a different preserved graph')
-    evidence = rb.read_json(evidence_path)
-    if (evidence.get('matches_stored_finite_heights') is not True or evidence.get('nodes', 0) < 1
-            or evidence.get('sampling_signature') != current
-            or evidence.get('batch_size') != rb.BUILD_OPTIONS['elevation_batch_size']
-            or evidence.get('cache_budget_bytes') != rb.BUILD_OPTIONS['terrain_cache_bytes']):
-        raise ValueError('Missing exact-height sampling equivalence evidence')
 
 
 def _compatible_report(report, region, expected_options=None):
@@ -150,7 +121,7 @@ def validate_checkpoint(path, region, *, options=None):
         raise ValueError('Checkpoint elevation math changed')
     report = rb.read_json(attempt / 'report.json')
     request = rb.read_json(attempt / 'worker-input.json')
-    _sampling_provenance(record, report)
+    _sampling_provenance(report)
     _compatible_report(report, region, options)
     if request.get('region') != report['region']:
         raise ValueError('Checkpoint request and report disagree')

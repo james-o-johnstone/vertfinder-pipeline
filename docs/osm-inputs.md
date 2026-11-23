@@ -1,13 +1,10 @@
-# Launch inputs
+# OSM inputs
 
-Prepare local inputs before using the [regional build runner](regional-builds.md).
-Acquisition and extraction do not activate a dataset.
+These tools prepare reproducible OSM inputs for the [regional build runner](regional-builds.md):
+dated downloads pinned by size and checksum, whole-way extracts for a coverage polygon,
+and merged extracts for neighbouring regions that share roads.
 
-Polygon preparation additionally requires **Shapely 2.2.0** (`env/bin/pip install
-shapely==2.2.0`), approved for this offline workflow. The existing rasterio build
-does not include GEOS polygon operations.
-
-## Acquire dated sources
+## Download dated sources
 
 ```json
 {
@@ -30,7 +27,7 @@ Paths resolve beside the manifest. Source IDs must be unique safe lowercase name
 Use dated HTTPS URLs and pin the provider's byte count and MD5 before acquisition.
 
 ```bash
-env/bin/python scripts/acquire-launch-inputs.py --manifest acquisition.json
+env/bin/python scripts/acquire-osm-sources.py --manifest acquisition.json
 ```
 
 Downloads are sequential and have three network attempts. Partial downloads resume
@@ -44,10 +41,10 @@ The current file's remaining size is included in preflight. An OS lock prevents
 concurrent writers to the same acquisition root. Invalid complete partials remain
 for inspection; choose a fresh root after correcting an input pin.
 
-## Prepare complete city ways
+## Extract complete ways for an area
 
 ```bash
-env/bin/python scripts/prepare-launch-extract.py \
+env/bin/python scripts/prepare-osm-extract.py \
   --source sources/illinois.osm.pbf --source sources/indiana.osm.pbf \
   --coverage coverage/chicago.geojson --output extracts/chicago.osm.pbf \
   --expected-timestamp 2026-10-14T20:21:12Z
@@ -61,7 +58,7 @@ Selection uses whole highway geometry intersecting coverage plus a configurable
 `--context-degrees` buffer (default **0.05 degrees**). It includes boundary contact
 and crossings with no mapped vertex inside. Holes and disconnected polygon parts
 are retained. Complete selected ways, tags and all their referenced nodes are
-written in ID order; relations remain unused, matching the hill processor.
+written in ID order; relations remain unused, matching the climb processor.
 
 Equal overlapping source objects are included once; different source way copies
 or selected shared-node copies fail preparation. Source coordinates are not rounded.
@@ -78,16 +75,17 @@ Reports carry a digest of provenance and measurements (excluding the transient
 status field). Reuse checks that digest and compares provenance with current inputs;
 it rechecks source headers after hashing and before completion.
 
-This prepares acquisition context. It neither clips serving geometry to product
-coverage nor proves complete arbitrarily long climb chains at the product edge.
-Use the report and final coverage separately when preparing publication.
+The context buffer keeps climbs that cross the coverage edge intact, but it is not
+clipped back to the coverage afterwards and cannot guarantee arbitrarily long climbs
+at the edge are complete.
 
-## Handle overlaps before hill detection
+## Merge overlapping sources before finding climbs
 
-Merge original highway data across adjacent sources before detecting hills:
+Neighbouring extracts usually overlap at their borders. Merge their highway data
+before finding climbs:
 
 ```bash
-env/bin/python scripts/prepare-launch-extract.py \
+env/bin/python scripts/prepare-osm-extract.py \
   --source sources/united-kingdom.osm.pbf \
   --source sources/ireland-and-northern-ireland.osm.pbf \
   --all-highways --output merged/uk-ireland.osm.pbf \
@@ -97,15 +95,11 @@ env/bin/python scripts/prepare-launch-extract.py \
 `--all-highways` is mutually exclusive with `--coverage` and permits only zero
 context. It preserves every supplied highway way, including ways later excluded by
 running eligibility, and all referenced nodes. It uses reference selection rather
-than a whole-parent location cache. Raw merges declare no product coverage. Snapshot,
+than a whole-parent location cache. Raw merges declare no coverage. Snapshot,
 conflict, missing-reference, alias and verified-reuse checks still apply.
 
-A common OSM timestamp does not make independently processed border hills identical.
-The Newry/Carlingford rehearsal produced overlapping Ferryhill Road hills of 1,859.9 m
-and 2,811.5 m from the UK and Ireland inputs. The assembler rejected their shared
-edges under different hill IDs, retaining the failed attempt without promotion.
-
-Deduplicating original ways first produced a valid 1,568-hill joint result, matching
-the Ireland input's complete local graph. Use multi-source preparation for overlapping
-city inputs. Broader adjacent regions need a source-ownership/joint-processing choice
-before the full batch; independently building all 18 entries is not a release recipe.
+Building each overlapping extract separately does not work, even from the same OSM
+snapshot. A road crossing the border is chained differently in each input, so the two
+builds produce different climbs over the same edges, and
+[assembly](regional-assembly.md) rejects them. Merge overlapping inputs first, or use
+[processing groups](processing-groups.md) to do this for a whole set of regions.

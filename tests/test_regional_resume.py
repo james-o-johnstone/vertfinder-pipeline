@@ -53,32 +53,15 @@ class CheckpointTest(ResumeFixture):
         with self.assertRaisesRegex(ValueError, 'options'):
             validate_checkpoint(self.checkpoint, self.region, options=rb.build_options('viewfinder'))
 
-    def test_legacy_adoption_requires_pinned_equivalence_evidence(self):
-        from pipeline.regional_resume import sampling_signature, validate_checkpoint
+    def test_report_without_sampling_signature_is_rejected(self):
+        from pipeline.regional_resume import validate_checkpoint
         self.capture()
         record = rb.read_json(self.checkpoint)
         self.report.pop('sampling_signature')
         rb.atomic_json(self.attempt / 'report.json', self.report)
         record['report_sha256'] = rb.hash_file(self.attempt / 'report.json')
-        record['source_hashes']['pipeline/elevation_sources.py'] = '1' * 64
-        record['sampling_signature'] = {k: v for k, v in sampling_signature().items()
-                                        if k not in ('implementation', 'band_for', 'sampler_sample')}
-        legacy = self.root / 'legacy.json'
-        rb.atomic_json(legacy, record)
-        record['sampling_signature'] = sampling_signature()
         rb.atomic_json(self.checkpoint, record)
-        with self.assertRaisesRegex(ValueError, 'equivalence|original sampling'):
-            validate_checkpoint(self.checkpoint, self.region)
-        evidence = self.root / 'equivalence.json'
-        rb.atomic_json(evidence, {'matches_stored_finite_heights': True, 'nodes': 262144,
-                                 'batch_size': 262144, 'cache_budget_bytes': 2 * 1024 ** 3,
-                                 'sampling_signature': sampling_signature()})
-        record['sampling_transition'] = {'kind': 'cache-only-v1', 'checkpoint': str(legacy),
-            'checkpoint_sha256': rb.hash_file(legacy), 'evidence': str(evidence), 'evidence_sha256': rb.hash_file(evidence)}
-        rb.atomic_json(self.checkpoint, record)
-        validate_checkpoint(self.checkpoint, self.region)
-        evidence.write_text('{}')
-        with self.assertRaisesRegex(ValueError, 'evidence'):
+        with self.assertRaisesRegex(ValueError, 'original sampling'):
             validate_checkpoint(self.checkpoint, self.region)
 
     def test_changed_decoder_or_wrapper_rejects_stored_heights(self):

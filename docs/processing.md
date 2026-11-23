@@ -1,57 +1,50 @@
 # Processing and eligibility
 
-## Elevation processing
+## Elevation
 
 Viewfinder Panoramas' **1 arcsecond** collection is the default. Builds fetch only
 the required 3601 × 3601 HGT entries from regional ZIPs using HTTP Range, caching
 them in `viewfinder_tiles/`. Missing 1″ coverage fails explicitly; there is no
 silent 3″ or alternative-source fallback. The collection is not globally complete.
 
-Explicit `--elevation-source copernicus` retains Copernicus GLO-30 AWS 2021 and its
-`copernicus_tiles/` cache. `--elevation-cache PATH` selects another cache. Sampling uses each
-tile's real transform, including latitude-dependent longitude resolution. Pixel nodata
-remains NaN; missing point coverage fails explicitly. At a covered outer boundary where
-neighbor data cannot complete the bilinear kernel, a nearest-pixel fallback is logged.
-There is no country-wide Copernicus mosaic and `srtm_uk.tif` is not required.
+`--elevation-source copernicus` uses Copernicus GLO-30 (AWS 2021 release) with a
+`copernicus_tiles/` cache. `--elevation-cache PATH` selects another cache. Sampling is
+bilinear and uses each tile's real transform, including latitude-dependent longitude
+resolution. Pixel nodata remains NaN; missing point coverage fails explicitly. At a
+covered outer boundary where neighbouring data cannot complete the bilinear kernel,
+a nearest-pixel fallback is logged.
 
 ```bash
-env/bin/python -m pipeline --skip-download --elevation-cache viewfinder_tiles
-# Optional prefetch for UK bounds:
-env/bin/python -m pipeline --download-elevation
-# Explicit Copernicus for regions outside Viewfinder 1″ coverage:
-env/bin/python -m pipeline --skip-download --elevation-source copernicus
-# Explicit legacy Skadi (nearest-pixel raster):
-env/bin/python -m pipeline --download-elevation --elevation-source skadi
-env/bin/python -m pipeline --skip-download --elevation-source skadi
+env/bin/python -m pipeline --osm-file INPUT --output-dir OUTPUT
+# Optional prefetch (tiles are otherwise fetched on demand):
+env/bin/python -m pipeline --download-elevation --bbox -2.7 51.4 -2.5 51.5
+# Copernicus for regions outside Viewfinder 1″ coverage:
+env/bin/python -m pipeline --osm-file INPUT --output-dir OUTPUT --elevation-source copernicus
 ```
 
-`--skip-download` skips only OSM downloading, not missing elevation tiles. Skadi uses
-`srtm_tiles/` and the merged `srtm_uk.tif`; the Copernicus cache is unused for Skadi.
-The selected source/version and valid-sample coverage are printed during processing.
-Changing the default does not rewrite existing `climbs.db` or PMTiles: rebuild and
-validate the data before activating it. Hill thresholds and direction splitting are unchanged.
+The selected source and valid-sample coverage are printed during processing.
+The processor deletes and recreates `OUTPUT/climbs.db`. Use the
+[regional build runner](regional-builds.md) for large areas: it runs isolated,
+resource-monitored builds and keeps every attempt.
 
-After direction splitting, both local and disk-backed regional builds select steep
-cores using original node boundaries, scoring ascent above 3% consistently uphill.
-Candidate storage is bounded by the chain size. Candidates must meet
-the existing 200 m / 5% minimums using storage's rounded segments and bucketed
-statistics. The best core keeps the parent ID; further eligible runs become
-separate climbs. Flat leftovers are not published. Disk-backed builds apply this
-per chain and report the resulting count as `trimmed_ways`. The exact writer
-statistics are checked before accepting each core, including merged-segment mode.
+## Climb shape
 
-New local/regional databases store `dataset_metadata` provenance for source IDs,
-the `native-node-v1` core model and source completeness. Assembly combines source
-credits. Legacy databases without provenance remain unknown rather than being
-attributed to the current default. Regional graph batches pin sampled tile hashes
-with stored heights, rejecting changed tiles or a source switch on continuation.
+Each joined route is split where its direction reverses by at least **5 m** of
+elevation. Each part then has its steep cores selected on its original OSM nodes,
+scoring ascent above 3% consistently uphill. Candidates must meet the 200 m / 5%
+minimums using the stored segments and the 100 m bucketed average gradient. The best
+core keeps the parent ID; further eligible runs become separate climbs with a `_c`
+suffix. Flat leftovers are not published.
 
-Use the [regional build runner](regional-builds.md) for isolated, resource-monitored
-builds. The local processor deletes and recreates its selected output database.
+Each database stores `dataset_metadata` provenance: elevation source IDs, the
+`native-node-v1` core model and whether the sources were complete. Assembly combines
+these. Databases without provenance read as unknown. Regional graph batches pin
+sampled tile hashes with stored heights, rejecting changed tiles or a source switch
+on continuation.
 
 ## Climb joining and trail eligibility
 
-Hill eligibility requires at least **200 m** and **5% average gradient**. Connected
+A climb needs at least **200 m** and a **5% average gradient**. Connected
 eligible ways can form one climb across name, surface or allowed hiking-grade
 changes. Joining uses shared OSM node identity, including junctions inside ways;
 coordinate proximity alone does not create a connection.
@@ -64,11 +57,11 @@ variants, stop cross-source joining. Repeated nonzero physical edges split chain
 without discarding source occurrences; edge-distinct loops remain supported. Motor
 vehicle one-way restrictions alone do not stop pedestrian joining. Original IDs,
 tags and source edge ranges are carried through elevation splitting; merged geometry
-can intentionally change hill IDs on a rebuild.
+can intentionally change climb IDs on a rebuild.
 
 Explicit `sac_scale` values `demanding_mountain_hiking`, `alpine_hiking`,
 `demanding_alpine_hiking`, and `difficult_alpine_hiking` (T3–T6) are excluded before
-joining. `strolling`, T1/T2 and untagged/unknown difficulty retain the existing
+joining. `strolling`, T1/T2 and untagged/unknown difficulty follow the normal
 pedestrian-access rules. Accessible outdoor `highway=steps` ways are included as
 trails and can join connected paths under the same conservative rules. The 200 m /
 5% minimums apply to the resulting climb, not each individual flight of steps; a
@@ -76,11 +69,11 @@ climb made only of steps needs 5% and at least 20 m gain instead of 200 m. Climb
 with any steps section store `has_steps` (tile property `steps`). Separately mapped
 pavements (`footway=sidewalk`) are classed as `highway=sidewalk` roads with a
 pavement and never join trails.
-Steps retain the access, indoor/area and hiking-difficulty exclusions above.
+Steps keep the access, indoor/area and hiking-difficulty exclusions above.
 Elevation comes from the selected terrain source; step counts do not infer height.
-Existing databases and tiles must be rebuilt together to include these climbs.
-Changing eligibility also invalidates the previous processing-group ownership audit;
-revalidate groups before a new multi-region batch.
+
+Changing eligibility rules invalidates any
+[processing-group ownership audit](processing-groups.md); revalidate groups afterwards.
 
 ## Climb places
 
@@ -104,3 +97,13 @@ Names use `name:en` where present, so Welsh and non-UK places read in English.
 
 Vertfinder shows these as each climb's `place` and names unnamed climbs from them, e.g. "Footpath in
 Leigh Woods".
+
+## Outputs
+
+`climbs.db` holds one `climbs` row per climb (distance, bucketed average gradient,
+grade-adjusted distance, midpoint, pavement and steps flags), a `climbs_rtree` index
+over midpoints and `way_geometry` with each climb's segments and gradients.
+
+`--tiles` writes `gradients-ways.geojson` with one feature per climb for tippecanoe.
+Climbs under 500 m or 5% appear only from zoom 14. Don't pass `--drop-*-as-needed`
+to tippecanoe: an oversized tile should fail the build rather than silently drop climbs.

@@ -1,43 +1,25 @@
-#!/usr/bin/env python3
 """
-Vertfinder - Batch gradient pre-processor
-==========================================
-Produces a GeoJSON of gradient-annotated road segments for the whole of Great Britain.
-Then build per-way map tiles from climbs.db with --tiles and tippecanoe (see below).
+Vertfinder climb processor
+==========================
+Finds running climbs in an OSM extract and writes them to climbs.db, then builds
+per-way map tiles from that database.
 
-Setup
------
-    pip install osmium rasterio numpy requests tqdm elevation shapely
+    python -m pipeline --osm-file bristol-latest.osm.pbf --output-dir build
+    python -m pipeline --output-dir build --tiles
+    tippecanoe -o build/gradients.pmtiles -Z10 -z16 --layer=gradients build/gradients-ways.geojson
 
-    # Optionally prefetch Viewfinder 1 arcsecond tiles (also fetched on demand):
-    python -m pipeline --download-elevation
-
-    # Then run the full pipeline:
-    python -m pipeline
-
-    # Test on a small bbox first (much faster):
-    python -m pipeline --bbox -2.7,51.3,-2.4,51.6
-
-Final steps (requires tippecanoe: brew install tippecanoe)
-----------------------------------------------------------
-    # One feature per way from climbs.db; ways under 500 m or 5% only appear from z14
-    python -m pipeline --tiles
-
-    # No --drop-*-as-needed: an oversized tile should fail the build, not leave gaps
-    tippecanoe -o gradients.pmtiles -Z10 -z16 --layer=gradients gradients-ways.geojson
+Elevation tiles are fetched on demand. Prefetch them for an area with
+--download-elevation --bbox W S E N. Use scripts/build-regions.py for large areas.
 """
 
-import os, sys, math, json, argparse, sqlite3, array
+import sys, math, json, argparse, sqlite3, array
 from pathlib import Path
-from contextlib import closing, nullcontext
+from contextlib import closing
 
 import numpy as np
-import requests
 from tqdm import tqdm
 
-from .elevation_sources import (
-    COPERNICUS_CACHE_DIR, download_copernicus_tiles, lookup_copernicus_elevations,
-)
+from .elevation_sources import download_copernicus_tiles, lookup_copernicus_elevations
 from .way_chaining import chain_ways, slice_source_parts, source_properties
 from .gap_model import gap_dist
 
@@ -46,21 +28,10 @@ try:
 except ImportError:
     sys.exit("Missing dependency: pip install osmium")
 
-try:
-    import rasterio
-    import rasterio.transform
-except ImportError:
-    sys.exit("Missing dependency: pip install rasterio")
-
 
 # ── Config ─────────────────────────────────────────────────────────────────────
 
-#OSM_URL      = 'https://download.geofabrik.de/europe/united-kingdom/england/bristol-latest.osm.pbf'
-OSM_URL      = 'https://download.geofabrik.de/europe/united-kingdom-260618.osm.pbf'
-OSM_FILE     = Path('united-kingdom-260618.osm.pbf')
-ELEV_FILE    = Path('srtm_uk.tif')
 DEFAULT_ELEVATION_SOURCE = 'viewfinder'
-OUT_GEOJSON  = Path('gradients.geojson')
 OUT_CLIMBS_DB = Path('climbs.db')
 OUT_WAYS_GEOJSON = Path('gradients-ways.geojson')
 
@@ -70,17 +41,11 @@ OVERVIEW_MIN_DIST_M = 500
 OVERVIEW_MIN_GRAD   = 5.0
 DETAIL_MINZOOM      = 14
 
-# UK bounding box for elevation download
-ELEV_BOUNDS  = (-8, 49, 2, 61)  # west, south, east, north
-
 HIGHWAY_TYPES = {
     'primary', 'secondary', 'tertiary', 'unclassified', 'residential',
     'living_street', 'service', 'road', 'path', 'track',
     'cycleway', 'bridleway', 'footway', 'steps',
 }
-
-MIN_SEGMENT_M      = 0
-GRADIENT_THRESHOLD = 0.0
 
 CLIMB_MIN_DIST_M = 200
 CLIMB_MIN_GRAD   = 5.0
@@ -171,144 +136,37 @@ def gradient_color(pct):
     return '#6a1b9a'
 
 
-# ── Step 1: Download OSM PBF ───────────────────────────────────────────────────
+# ── Elevation tiles ────────────────────────────────────────────────────────────
 
-def download_osm():
-    if OSM_FILE.exists():
-        size_gb = OSM_FILE.stat().st_size / 1e9
-        print(f'[1/4] OSM file already present: {OSM_FILE} ({size_gb:.1f} GB)')
-        return
-
-    print(f'[1/4] Downloading {OSM_URL} …')
-    r = requests.get(OSM_URL, stream=True, timeout=60,
-                     headers={'User-Agent': 'Vertfinder/1.0'})
-    r.raise_for_status()
-    content_type = r.headers.get('content-type', '')
-    if 'html' in content_type:
-        sys.exit(f'Download returned HTML instead of a PBF file — check the URL:\n  {OSM_URL}')
-    total = int(r.headers.get('content-length', 0))
-    tmp = OSM_FILE.with_suffix('.tmp')
-    with open(tmp, 'wb') as f, tqdm(total=total or None, unit='B', unit_scale=True, desc='  OSM') as bar:
-        for chunk in r.iter_content(chunk_size=1 << 20):
-            f.write(chunk)
-            bar.update(len(chunk))
-    size_mb = tmp.stat().st_size / 1e6
-    if size_mb < 1:
-        tmp.unlink()
-        sys.exit(f'Download too small ({size_mb:.2f} MB) — likely an error page. Check:\n  {OSM_URL}')
-    tmp.rename(OSM_FILE)
-    print(f'    Saved {OSM_FILE} ({size_mb:.0f} MB)')
-
-
-# ── Legacy Skadi elevation raster ─────────────────────────────────────────────
-# Explicit Skadi uses AWS public terrain tiles (SRTM1, 30m).
-# Tiles are 1°×1° HGT files hosted at s3.amazonaws.com/elevation-tiles-prod/skadi/
-# Ocean/missing tiles return 404 and are silently skipped.
-
-TILES_DIR = Path('srtm_tiles')
-AWS_BASE  = 'https://s3.amazonaws.com/elevation-tiles-prod/skadi'
-
-
-def _hgt_stem(lat, lon):
-    """Return tile filename stem, e.g. N51W002"""
-    lat_s = f"N{lat:02d}"  if lat >= 0 else f"S{-lat:02d}"
-    lon_s = f"E{lon:03d}" if lon >= 0 else f"W{-lon:03d}"
-    return f"{lat_s}{lon_s}"
-
-
-def download_elevation(source=DEFAULT_ELEVATION_SOURCE, cache_dir=None):
+def download_elevation(bounds, source=DEFAULT_ELEVATION_SOURCE, cache_dir=None):
     from .elevation_sources import default_cache
     cache_dir = cache_dir if cache_dir is not None else default_cache(source)
     if source == 'viewfinder':
         from .viewfinder import download_viewfinder_tiles
-        return download_viewfinder_tiles(ELEV_BOUNDS, cache_dir)
+        return download_viewfinder_tiles(bounds, cache_dir)
     if source == 'copernicus':
-        return download_copernicus_tiles(ELEV_BOUNDS, cache_dir)
-    if source == 'skadi':
-        print('[elev] Skadi SRTM1 (legacy raster)')
-        return _download_skadi_elevation()
+        return download_copernicus_tiles(bounds, cache_dir)
     raise ValueError(f'Unknown elevation source: {source}')
 
 
-def _download_skadi_elevation():
-    import gzip, shutil
-    from rasterio.merge import merge as rio_merge
-
-    if ELEV_FILE.exists():
-        size_mb = ELEV_FILE.stat().st_size / 1e6
-        print(f'[elev] Elevation file already present: {ELEV_FILE} ({size_mb:.0f} MB)')
-        return
-
-    TILES_DIR.mkdir(exist_ok=True)
-    W, S, E, N = ELEV_BOUNDS
-
-    lats = range(int(math.floor(S)), int(math.ceil(N)))
-    lons = range(int(math.floor(W)), int(math.ceil(E)))
-    total_tiles = len(lats) * len(lons)
-    print(f'[elev] Downloading SRTM1 (30m) tiles for UK — up to {total_tiles} tiles from AWS …')
-    print(f'       Ocean tiles return 404 and are skipped. Expect ~60–70 land tiles.')
-
-    hgt_files = []
-    with tqdm(total=total_tiles, unit='tile') as bar:
-        for lat in lats:
-            lat_dir = f"N{lat:02d}" if lat >= 0 else f"S{-lat:02d}"
-            for lon in lons:
-                stem     = _hgt_stem(lat, lon)
-                hgt_path = TILES_DIR / f"{stem}.hgt"
-                bar.set_description(stem)
-
-                if hgt_path.exists():
-                    hgt_files.append(hgt_path)
-                    bar.update(1)
-                    continue
-
-                url = f"{AWS_BASE}/{lat_dir}/{stem}.hgt.gz"
-                try:
-                    r = requests.get(url, timeout=30)
-                    if r.status_code == 404:
-                        bar.update(1)
-                        continue  # ocean or no-data tile
-                    r.raise_for_status()
-                    gz_path = TILES_DIR / f"{stem}.hgt.gz"
-                    gz_path.write_bytes(r.content)
-                    with gzip.open(gz_path, 'rb') as fin, open(hgt_path, 'wb') as fout:
-                        shutil.copyfileobj(fin, fout)
-                    gz_path.unlink()
-                    hgt_files.append(hgt_path)
-                except Exception as e:
-                    tqdm.write(f'    Warning: {stem} — {e}')
-                bar.update(1)
-
-    if not hgt_files:
-        sys.exit('No elevation tiles downloaded — check network and bounds.')
-
-    print(f'    Downloaded {len(hgt_files)} tiles. Merging into {ELEV_FILE} …')
-    datasets = [rasterio.open(f) for f in hgt_files]
-    mosaic, transform = rio_merge(datasets)
-
-    profile = datasets[0].profile.copy()
-    profile.update({
-        'driver':    'GTiff',
-        'height':    mosaic.shape[1],
-        'width':     mosaic.shape[2],
-        'transform': transform,
-        'compress':  'lzw',
-    })
-    with rasterio.open(ELEV_FILE, 'w', **profile) as dst:
-        dst.write(mosaic)
-    for ds in datasets:
-        ds.close()
-
-    size_mb = ELEV_FILE.stat().st_size / 1e6
-    print(f'    Saved {ELEV_FILE} ({size_mb:.0f} MB)')
+def lookup_elevations(node_lat, node_lon, source=None, cache_dir=None):
+    source = source or DEFAULT_ELEVATION_SOURCE
+    from .elevation_sources import default_cache, make_sampler
+    cache_dir = cache_dir if cache_dir is not None else default_cache(source)
+    if source == 'viewfinder':
+        print(f'[elev] Viewfinder Panoramas 1 arcsecond; bilinear sampling; cache: {cache_dir}')
+        return make_sampler(source, cache_dir).sample(node_lat, node_lon)
+    if source == 'copernicus':
+        return lookup_copernicus_elevations(node_lat, node_lon, cache_dir)
+    raise ValueError(f'Unknown elevation source: {source}')
 
 
-# ── Step 3: Parse OSM ways ─────────────────────────────────────────────────────
+# ── Parse OSM ways ─────────────────────────────────────────────────────────────
 
 class WayHandler(osmium.SimpleHandler):
     """Collects way metadata plus each way's raw (OSM node id, lat, lon) list.
 
-    The per-way list here deliberately mirrors the old plain list-of-node-values shape
+    The per-way list is a plain list of node values
     (cheap to build inside osmium's per-way callback), rather than writing node-by-node
     into shared cross-way buffers as ways stream by: building shared array.array buffers
     with tens of thousands of small .extend() calls interleaved with osmium's own C
@@ -371,9 +229,9 @@ class WayHandler(osmium.SimpleHandler):
             print(f'    {self._seen:,} ways read…', end='\r', flush=True)
 
 
-def extract_ways(bbox=None, osm_file=None):
-    osm_file = Path(osm_file) if osm_file is not None else OSM_FILE
-    print(f'[2/4] Parsing {osm_file} …')
+def extract_ways(osm_file, bbox=None):
+    osm_file = Path(osm_file)
+    print(f'Parsing {osm_file} …')
     if bbox:
         print(f'      Filtering to bbox {bbox}')
     if not osm_file.exists():
@@ -420,7 +278,7 @@ def extract_ways(bbox=None, osm_file=None):
     return handler.ways, node_lat, node_lon
 
 
-# ── Step 3b: Chain same-named connected ways ───────────────────────────────────
+# ── Chain connected ways ───────────────────────────────────────────────────────
 
 def merge_connected_ways(ways):
     result = chain_ways(ways)
@@ -428,7 +286,7 @@ def merge_connected_ways(ways):
     return result
 
 
-# ── Step 3c: Split ways at elevation direction changes ─────────────────────────
+# ── Split ways at elevation direction changes ──────────────────────────────────
 
 def split_ways_at_direction_changes(ways, node_elev, min_prominence_m=5.0, *, quiet=False):
     """Split ways at local elevation extrema with sufficient prominence.
@@ -438,7 +296,7 @@ def split_ways_at_direction_changes(ways, node_elev, min_prominence_m=5.0, *, qu
 
     min_prominence_m: a direction reversal must exceed this many metres of
     elevation change before being treated as a genuine new climb/descent.
-    Too small → spurious splits on SRTM noise; too large → misses real reversals.
+    Too small → spurious splits on elevation noise; too large → misses real reversals.
     """
 
     def find_split_node_indices(nodes):
@@ -536,12 +394,12 @@ def _sub_way(w, way_id, start, end):
     return child
 
 
-# ── Step 3d: Trim ways to their steep cores ────────────────────────────────────
+# ── Trim ways to their steep cores ─────────────────────────────────────────────
 
-def _way_segments(w, node_lat, node_lon, node_elev, min_segment_m):
+def _way_segments(w, node_lat, node_lon, node_elev):
     """Storage's segments of a way as (end node index, gradient × distance, distance)."""
     segments, end = [], 0
-    for f in _way_features(w, node_lat, node_lon, node_elev, min_segment_m):
+    for f in _way_features(w, node_lat, node_lon, node_elev):
         coords = f['geometry']['coordinates']
         end += len(coords) - 1
         dist = _segment_dist(coords)
@@ -549,61 +407,12 @@ def _way_segments(w, node_lat, node_lon, node_elev, min_segment_m):
     return segments
 
 
-def trim_ways_to_climb_cores(ways, node_lat, node_lon, node_elev, min_grad=CLIMB_CORE_MIN_GRAD, min_segment_m=None, *, quiet=False):
+def trim_ways_to_climb_cores(ways, node_lat, node_lon, node_elev, min_grad=CLIMB_CORE_MIN_GRAD, *, quiet=False):
     from .climb_cores import trim_ways
-    return trim_ways(ways, node_lat, node_lon, node_elev, min_grad, min_segment_m, quiet=quiet)
+    return trim_ways(ways, node_lat, node_lon, node_elev, min_grad, quiet=quiet)
 
 
-# ── Step 4: Vectorised elevation lookup ────────────────────────────────────────
-
-def lookup_elevations(node_lat, node_lon, source=None, cache_dir=None, elevation_raster=None):
-    source = source or DEFAULT_ELEVATION_SOURCE
-    from .elevation_sources import default_cache, make_sampler
-    cache_dir = cache_dir if cache_dir is not None else default_cache(source)
-    if source == 'viewfinder':
-        print(f'[elev] Viewfinder Panoramas 1 arcsecond; bilinear sampling; cache: {cache_dir}')
-        return make_sampler(source, cache_dir).sample(node_lat, node_lon)
-    if source == 'copernicus':
-        return lookup_copernicus_elevations(node_lat, node_lon, cache_dir)
-    if source == 'skadi':
-        return _lookup_skadi_elevations(node_lat, node_lon, elevation_raster)
-    raise ValueError(f'Unknown elevation source: {source}')
-
-
-def _lookup_skadi_elevations(node_lat, node_lon, elevation_raster=None):
-    elevation_raster = Path(elevation_raster) if elevation_raster is not None else ELEV_FILE
-    print(f'[3/4] Looking up Skadi SRTM1 elevations from {elevation_raster} …')
-    if not elevation_raster.exists():
-        sys.exit(
-            f'\nElevation file not found: {elevation_raster}\n'
-            f'Run:  python -m pipeline --download-elevation --elevation-source skadi'
-        )
-
-    n = len(node_lat)
-    print(f'    {n:,} unique nodes to look up')
-
-    with rasterio.open(elevation_raster) as src:
-        nodata = src.nodata if src.nodata is not None else -32768
-
-        # Convert geographic coords → pixel row/col
-        rows, cols = rasterio.transform.rowcol(src.transform, node_lon, node_lat)
-        rows = np.clip(rows, 0, src.height - 1).astype(np.intp)
-        cols = np.clip(cols, 0, src.width  - 1).astype(np.intp)
-
-        # Load band into memory (SRTM3 for UK is ~350 MB as int16)
-        print(f'    Loading raster ({src.width}×{src.height} pixels) …')
-        band = src.read(1)
-
-    elevs = band[rows, cols].astype(np.float32)
-    elevs[elevs == nodata] = np.nan
-
-    valid = int(np.sum(~np.isnan(elevs)))
-    print(f'    {valid:,} / {n:,} nodes have valid elevation ({100*valid/n:.1f}%)')
-
-    return elevs
-
-
-# ── Step 5: Build GeoJSON ──────────────────────────────────────────────────────
+# ── Segment features ───────────────────────────────────────────────────────────
 
 def _make_feature(coords, grad, w):
     return {
@@ -611,7 +420,6 @@ def _make_feature(coords, grad, w):
         'geometry': { 'type': 'LineString', 'coordinates': coords },
         'properties': {
             'gradient':    grad,
-            'color':       gradient_color(grad),
             'highway':     w['highway'],
             'name':        w['name'],
             'wayId':       w['id'],
@@ -659,10 +467,10 @@ def _annotate_way_stats(features):
         p['wayDist'], p['wayAvgGrad'], p['wayGapDist'] = stats[p['wayId']]
 
 
-# ── Climbs DB (national search index) ───────────────────────────────────────────
+# ── Climbs database ────────────────────────────────────────────────────────────
 
 def _way_midpoint(nodes, node_lat, node_lon):
-    """Cumulative-distance midpoint of a way's node list — mirrors getPointAtDistance in src/utils.js."""
+    """Cumulative-distance midpoint of a way's node list."""
     coords = [(node_lat[i], node_lon[i]) for i in nodes]
     dists = [haversine(coords[i][0], coords[i][1], coords[i + 1][0], coords[i + 1][1]) for i in range(len(coords) - 1)]
     total = sum(dists)
@@ -709,7 +517,7 @@ def open_climbs_db(path=OUT_CLIMBS_DB):
 
 
 def write_climb_row(db, features, w, node_lat, node_lon):
-    """One summary row per way — the national-search counterpart to the per-segment tile features."""
+    """One summary row, search index entry and segment geometry per climb."""
     p = features[0]['properties']
     lat, lon = _way_midpoint(w['nodes'], node_lat, node_lon)
     cur = db.execute(
@@ -727,24 +535,6 @@ def write_climb_row(db, features, w, node_lat, node_lon):
         for f in features
     ])
     db.execute('INSERT INTO way_geometry (way_id, geometry) VALUES (?, ?)', (p['wayId'], geometry))
-
-
-def recompute_avg_grads(db_path=OUT_CLIMBS_DB):
-    """Rewrite climbs.avg_grad from the stored segment gradients (for databases built before bucketing)."""
-    db = sqlite3.connect(db_path)
-    updated = 0
-
-    def updates():
-        nonlocal updated
-        for way_id, geometry in tqdm(db.execute('SELECT way_id, geometry FROM way_geometry'), unit='way', desc='  Ways'):
-            grad_dists = [(s['gradient'], _segment_dist(s['coords'])) for s in json.loads(geometry)]
-            updated += 1
-            yield round(_bucketed_avg_grad(grad_dists), 2), way_id
-
-    db.executemany('UPDATE climbs SET avg_grad = ? WHERE way_id = ?', updates())
-    db.commit()
-    db.close()
-    return updated
 
 
 # ── Way tiles (one feature per way, from climbs.db) ─────────────────────────────
@@ -811,70 +601,8 @@ def build_way_tiles_geojson(db_path=OUT_CLIMBS_DB, out_path=OUT_WAYS_GEOJSON):
     return written
 
 
-def _annotate_bucket_colors(features):
-    """Pre-compute bucketed gradient colours for fixed window sizes.
-
-    For each way, segments are walked in emission order (sequential along the
-    road).  Segments are accumulated into sequential fixed-distance buckets
-    (same algorithm as the JS bucketedOverlayGeoJSON), and each segment is
-    tagged with the average-gradient colour of the bucket it falls in.
-
-    Properties written: color50, color100, color150, color200, colorAvg.
-    colorAvg reuses the already-computed wayAvgGrad.
-    """
-    from collections import defaultdict
-
-    by_way = defaultdict(list)
-    for f in features:
-        by_way[f['properties']['wayId']].append(f)
-
-    for way_feats in by_way.values():
-        dists = []
-        for f in way_feats:
-            coords = f['geometry']['coordinates']
-            c1, c2 = coords[0], coords[-1]
-            dists.append(haversine(c1[1], c1[0], c2[1], c2[0]))
-
-        # Orient bucketing from the downhill end so color100 etc. match the JS
-        # ascent view (which always buckets from lowest elevation upward).
-        net_elev = sum(f['properties']['gradient'] * d / 100
-                       for f, d in zip(way_feats, dists))
-        if net_elev < 0:
-            work_feats = list(reversed(way_feats))
-            work_dists = list(reversed(dists))
-            n = len(way_feats)
-            index_map = lambda i, n=n: n - 1 - i
-        else:
-            work_feats = way_feats
-            work_dists = dists
-            index_map = lambda i: i
-
-        for window in (50, 100, 150, 200):
-            prop = f'color{window}'
-            bucket_grad_dist = 0.0
-            bucket_dist      = 0.0
-            bucket_indices   = []
-
-            for i, (f, dist) in enumerate(zip(work_feats, work_dists)):
-                bucket_grad_dist += f['properties']['gradient'] * dist
-                bucket_dist      += dist
-                bucket_indices.append(i)
-
-                if bucket_dist >= window or i == len(work_feats) - 1:
-                    avg_grad = bucket_grad_dist / bucket_dist if bucket_dist > 0 else 0.0
-                    color    = gradient_color(avg_grad)
-                    for j in bucket_indices:
-                        way_feats[index_map(j)]['properties'][prop] = color
-                    bucket_grad_dist = 0.0
-                    bucket_dist      = 0.0
-                    bucket_indices   = []
-
-        for f in way_feats:
-            f['properties']['colorAvg'] = gradient_color(f['properties']['wayAvgGrad'])
-
-
-def _way_features_raw(w, node_lat, node_lon, node_elev):
-    """Build segment features for a single way, one feature per node pair."""
+def _way_features(w, node_lat, node_lon, node_elev):
+    """Segment features for a way, one per node pair; pairs without a gradient extend their neighbour."""
     nodes = w['nodes']
     coords_ll = [(node_lat[i], node_lon[i]) for i in nodes]
     elevs     = [float(node_elev[i]) for i in nodes]
@@ -884,20 +612,9 @@ def _way_features_raw(w, node_lat, node_lon, node_elev):
     for i in range(len(nodes) - 1):
         n1, n2 = coords_ll[i], coords_ll[i + 1]
         e1, e2 = elevs[i], elevs[i + 1]
-        skipped = False
+        dist = 0 if math.isnan(e1) or math.isnan(e2) else haversine(n1[0], n1[1], n2[0], n2[1])
 
-        if math.isnan(e1) or math.isnan(e2):
-            skipped = True
-        else:
-            dist = haversine(n1[0], n1[1], n2[0], n2[1])
-            if dist == 0 or dist < MIN_SEGMENT_M:
-                skipped = True
-            else:
-                grad = round(((e2 - e1) / dist) * 100, 1)
-                if abs(grad) < GRADIENT_THRESHOLD:
-                    skipped = True
-
-        if skipped:
+        if not dist:
             bridge = [n2[1], n2[0]]
             if features:
                 features[-1]['geometry']['coordinates'].append(bridge)
@@ -910,254 +627,113 @@ def _way_features_raw(w, node_lat, node_lon, node_elev):
             if pending:
                 coords = pending + coords[1:]
                 pending = []
-            features.append(_make_feature(coords, grad, w))
+            features.append(_make_feature(coords, round(((e2 - e1) / dist) * 100, 1), w))
 
     return features
 
 
-def _way_features_merged(w, node_lat, node_lon, node_elev, min_segment_m):
-    """Build segment features for a single way, merging node-pairs into chunks."""
-    nodes = w['nodes']
-    coords_ll = [(node_lat[i], node_lon[i]) for i in nodes]
-    elevs     = [float(node_elev[i]) for i in nodes]
-    features = []
-    chunk_coords, chunk_elevs, chunk_dist = [coords_ll[0]], [elevs[0]], 0.0
-
-    def flush(chunk_coords, chunk_elevs, chunk_dist):
-        e1, e2 = chunk_elevs[0], chunk_elevs[-1]
-        if math.isnan(e1) or math.isnan(e2):
-            return
-        grad = round(((e2 - e1) / chunk_dist) * 100, 1)
-        if abs(grad) < GRADIENT_THRESHOLD:
-            return
-        features.append(_make_feature([[n[1], n[0]] for n in chunk_coords], grad, w))
-
-    for i in range(1, len(nodes)):
-        n1, n2 = coords_ll[i - 1], coords_ll[i]
-        e1, e2 = elevs[i - 1], elevs[i]
-        if math.isnan(e1) or math.isnan(e2):
-            if chunk_dist >= min_segment_m:
-                flush(chunk_coords, chunk_elevs, chunk_dist)
-            chunk_coords, chunk_elevs, chunk_dist = [coords_ll[i]], [elevs[i]], 0.0
-            continue
-
-        chunk_coords.append(n2)
-        chunk_elevs.append(e2)
-        chunk_dist += haversine(n1[0], n1[1], n2[0], n2[1])
-
-        if chunk_dist >= min_segment_m:
-            flush(chunk_coords, chunk_elevs, chunk_dist)
-            chunk_coords, chunk_elevs, chunk_dist = [coords_ll[i]], [elevs[i]], 0.0
-
-    if len(chunk_coords) >= 2 and chunk_dist > 0:
-        if chunk_dist >= min_segment_m:
-            flush(chunk_coords, chunk_elevs, chunk_dist)
-        elif features and features[-1]['properties']['wayId'] == w['id']:
-            tail = [[n[1], n[0]] for n in chunk_coords[1:]]
-            features[-1]['geometry']['coordinates'] += tail
-
-    return features
-
-
-def _way_features(w, node_lat, node_lon, node_elev, min_segment_m):
-    if min_segment_m is None:
-        return _way_features_raw(w, node_lat, node_lon, node_elev)
-    from .climb_cores import should_reverse
-    if not should_reverse(w['nodes'], node_lat, node_lon, node_elev):
-        return _way_features_merged(w, node_lat, node_lon, node_elev, min_segment_m)
-    uphill = {**w, 'nodes': list(reversed(w['nodes']))}
-    features = _way_features_merged(uphill, node_lat, node_lon, node_elev, min_segment_m)
-    return [_make_feature(list(reversed(feature['geometry']['coordinates'])), -feature['properties']['gradient'], w)
-            for feature in reversed(features)]
-
-
-def build_geojson(ways, node_lat, node_lon, node_elev, min_segment_m=None, way_min_grad=0.0,
-                  db_path=None, out_path=None):
-    return _write_gradient_outputs(ways, node_lat, node_lon, node_elev,
-                                   db_path if db_path is not None else OUT_CLIMBS_DB,
-                                   out_path if out_path is not None else OUT_GEOJSON,
-                                   min_segment_m, way_min_grad)
-
-
-def build_climbs_database(ways, node_lat, node_lon, node_elev, db_path, min_segment_m=None):
-    return _write_gradient_outputs(ways, node_lat, node_lon, node_elev, db_path, None, min_segment_m, 0.0)
-
-
-def _write_gradient_outputs(ways, node_lat, node_lon, node_elev, db_path, out_path,
-                            min_segment_m, way_min_grad):
-    _validate_output_paths([], [db_path] + ([out_path] if out_path is not None else []))
-    if min_segment_m is None:
-        print('[4/4] Computing gradients (streaming) …')
-    else:
-        print(f'[4/4] Computing gradients (streaming, {min_segment_m} m chunks) …')
-
-    total_written = 0
-    ways_skipped = 0
+def build_climbs_database(ways, node_lat, node_lon, node_elev, db_path):
+    db_path = Path(db_path)
+    print('Computing gradients …')
     climbs_written = 0
-
-    climbs_db = open_climbs_db(Path(db_path))
-    with closing(climbs_db), (open(out_path, 'w') if out_path is not None else nullcontext()) as out:
-        if out is not None:
-            out.write('{"type":"FeatureCollection","features":[')
-        first = True
-
+    with closing(open_climbs_db(db_path)) as climbs_db:
         for w in tqdm(ways, unit='way', desc='  Segments'):
-            features = _way_features(w, node_lat, node_lon, node_elev, min_segment_m)
-
+            if not w.get('climb', True):
+                continue
+            features = _way_features(w, node_lat, node_lon, node_elev)
             if not features:
                 continue
-
             _annotate_way_stats(features)
-
             p = features[0]['properties']
-            if w.get('climb', True) and meets_climb_minimum(p['wayDist'], p['wayAvgGrad'], all_steps(w)):
+            if meets_climb_minimum(p['wayDist'], p['wayAvgGrad'], all_steps(w)):
                 write_climb_row(climbs_db, features, w, node_lat, node_lon)
                 climbs_written += 1
-
-            if out is None:
-                continue
-            if way_min_grad > 0 and features[0]['properties']['wayAvgGrad'] < way_min_grad:
-                ways_skipped += 1
-                continue
-
-            _annotate_bucket_colors(features)
-
-            for feat in features:
-                if not first:
-                    out.write(',')
-                out.write(json.dumps(feat, separators=(',', ':')))
-                first = False
-                total_written += 1
-
-        if out is not None:
-            out.write(']}')
         climbs_db.commit()
 
-    if out_path is not None:
-        size_mb = Path(out_path).stat().st_size / 1e6
-        print(f'\n    {total_written:,} segments written ({ways_skipped:,} ways below {way_min_grad}% avg gradient)')
-        print(f'    Saved {out_path} ({size_mb:.1f} MB)')
-    db_size_mb = Path(db_path).stat().st_size / 1e6
+    db_size_mb = db_path.stat().st_size / 1e6
     print(f'    {climbs_written:,} climbs written to {db_path} ({db_size_mb:.1f} MB)')
-    return {'hill_count': climbs_written, 'segment_features': total_written}
+    return {'hill_count': climbs_written}
 
 
-# ── Final instructions ─────────────────────────────────────────────────────────
+# ── CLI ────────────────────────────────────────────────────────────────────────
 
-def print_next_steps(db_path=None, ways_path=None):
-    ways_path = ways_path if ways_path is not None else OUT_WAYS_GEOJSON
+def print_next_steps(ways_path):
     print('\n' + '─' * 60)
     print('Next steps (install tippecanoe: brew install tippecanoe):')
     print()
-    output_arg = f' --output-dir "{Path(db_path).parent}"' if db_path is not None else ''
-    print(f'  python -m pipeline --tiles{output_arg}')
-    print(f'  tippecanoe -o "{Path(ways_path).parent / "gradients.pmtiles"}" -Z10 -z16 --layer=gradients "{ways_path}"')
+    print(f'  python -m pipeline --output-dir "{ways_path.parent}" --tiles')
+    print(f'  tippecanoe -o "{ways_path.parent / "gradients.pmtiles"}" -Z10 -z16 --layer=gradients "{ways_path}"')
     print()
     print('Do not add --drop-*-as-needed: if a tile is too large, tippecanoe should fail')
     print('rather than silently leave gaps in climbs.')
     print('─' * 60)
 
 
-# ── CLI ────────────────────────────────────────────────────────────────────────
-
 def build_parser():
-    ap = argparse.ArgumentParser(description='Vertfinder batch gradient processor')
-    ap.add_argument('--osm-file', type=Path, help='Local OSM input; never invokes the UK downloader')
-    ap.add_argument('--output-dir', type=Path, help='Directory for generated database and GeoJSON')
-    ap.add_argument('--elevation-raster', type=Path, help='Local raster for explicit legacy Skadi sampling')
-    ap.add_argument('--database-only', action='store_true', help='Write climbs.db without segment GeoJSON')
-    ap.add_argument('--download-elevation', action='store_true',
-                    help='Prefetch the selected terrain source for UK bounds and exit')
-    ap.add_argument('--elevation-source', choices=('viewfinder', 'copernicus', 'skadi'), default=DEFAULT_ELEVATION_SOURCE,
+    ap = argparse.ArgumentParser(prog='python -m pipeline', description='Vertfinder climb processor')
+    mode = ap.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--osm-file', type=Path, help='OSM extract to find climbs in')
+    mode.add_argument('--tiles', action='store_true',
+                      help=f'Build {OUT_WAYS_GEOJSON} (one feature per way) from {OUT_CLIMBS_DB} for tippecanoe and exit')
+    mode.add_argument('--download-elevation', action='store_true',
+                      help='Prefetch elevation tiles for --bbox and exit')
+    ap.add_argument('--output-dir', type=Path, default=Path('.'), help='Directory for climbs.db and the tile GeoJSON')
+    ap.add_argument('--elevation-source', choices=('viewfinder', 'copernicus'), default=DEFAULT_ELEVATION_SOURCE,
                     help='Elevation source (default: Viewfinder Panoramas 1 arcsecond, bilinear)')
     ap.add_argument('--elevation-cache', type=Path, default=None, metavar='PATH',
-                    help='Tile cache (default: viewfinder_tiles or copernicus_tiles; unused for skadi)')
+                    help='Tile cache (default: viewfinder_tiles or copernicus_tiles)')
     ap.add_argument('--bbox', type=float, nargs=4, metavar=('W', 'S', 'E', 'N'),
                     help='Restrict to bounding box, e.g: --bbox -2.7 51.3 -2.4 51.6')
-    ap.add_argument('--skip-download', action='store_true',
-                    help='Skip only OSM download (use existing file); missing terrain tiles still download')
-    ap.add_argument('--merge-segments', type=int, default=None, metavar='M',
-                    help=f'Merge OSM node-pairs into chunks of at least M metres (e.g. --merge-segments {MIN_SEGMENT_M}); omit for original per-node-pair behaviour')
     ap.add_argument('--min-prominence', type=float, default=5.0, metavar='M',
                     help='Minimum elevation change in metres to treat a gradient reversal as a new climb/descent (default: 5.0)')
-    ap.add_argument('--way-min-grad', type=float, default=0.0, metavar='PCT',
-                    help='Exclude ways whose average gradient is below this percentage (e.g. --way-min-grad 3 keeps only climbs/descents averaging ≥3%%)')
-    ap.add_argument('--recompute-avg-grad', action='store_true',
-                    help=f'Rewrite avg_grad in {OUT_CLIMBS_DB} using {AVG_GRAD_BUCKET_M} m buckets of the stored segments and exit')
-    ap.add_argument('--tiles', action='store_true',
-                    help=f'Build {OUT_WAYS_GEOJSON} (one feature per way) from {OUT_CLIMBS_DB} for tippecanoe and exit')
     return ap
 
 
 def main(argv=None):
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
     from .elevation_sources import default_cache
     args.elevation_cache = args.elevation_cache or default_cache(args.elevation_source)
-    db_path = args.output_dir / 'climbs.db' if args.output_dir is not None else OUT_CLIMBS_DB
-    geojson_path = args.output_dir / 'gradients.geojson' if args.output_dir is not None else OUT_GEOJSON
-    ways_path = args.output_dir / 'gradients-ways.geojson' if args.output_dir is not None else OUT_WAYS_GEOJSON
-    sources = [args.osm_file or OSM_FILE, args.elevation_raster or ELEV_FILE]
-    if args.download_elevation:
-        outputs = []
-    elif args.tiles:
-        sources.append(db_path)
-        outputs = [ways_path]
-    elif args.recompute_avg_grad:
-        outputs = [db_path]
-    else:
-        outputs = [db_path] + ([] if args.database_only else [geojson_path])
-    _validate_output_paths(sources, outputs)
-    for output in outputs:
-        if args.elevation_source in ('viewfinder', 'copernicus') and output.resolve().is_relative_to(args.elevation_cache.resolve()):
-            raise ValueError(f'Output is inside elevation cache: {output}')
-    if args.osm_file is not None and not args.osm_file.is_file():
-        raise ValueError(f'OSM file not found: {args.osm_file}')
-    if args.bbox:
-        w, s_, e, n = args.bbox
-        args.bbox = (s_, w, n, e)  # reorder to (S, W, N, E) for internal use
+    db_path = args.output_dir / OUT_CLIMBS_DB
+    ways_path = args.output_dir / OUT_WAYS_GEOJSON
 
     if args.download_elevation:
-        if args.elevation_raster is not None:
-            raise ValueError('--elevation-raster is a local sampling input, not a download target')
-        download_elevation(source=args.elevation_source, cache_dir=args.elevation_cache)
+        if not args.bbox:
+            parser.error('--download-elevation requires --bbox')
+        download_elevation(args.bbox, source=args.elevation_source, cache_dir=args.elevation_cache)
         return
 
-    if args.tiles or args.recompute_avg_grad:
-        if not db_path.is_file():
-            raise ValueError(f'Database not found: {db_path}')
-    if args.output_dir is not None:
-        args.output_dir.mkdir(parents=True, exist_ok=True)
-
-    if args.recompute_avg_grad:
-        print(f'Recomputing avg_grad in {db_path} …')
-        count = recompute_avg_grads(db_path)
-        print(f'    {count:,} ways updated')
-        return
+    output = ways_path if args.tiles else db_path
+    _validate_output_paths([db_path] if args.tiles else [args.osm_file], [output])
+    if output.resolve().is_relative_to(args.elevation_cache.resolve()):
+        raise ValueError(f'Output is inside elevation cache: {output}')
 
     if args.tiles:
+        if not db_path.is_file():
+            raise ValueError(f'Database not found: {db_path}')
         print(f'Building {ways_path} from {db_path} …')
         count = build_way_tiles_geojson(db_path, ways_path)
         print(f'    {count:,} way features written to {ways_path}')
-        print_next_steps(db_path, ways_path)
+        print_next_steps(ways_path)
         return
 
-    if not args.skip_download and args.osm_file is None:
-        download_osm()
+    if not args.osm_file.is_file():
+        raise ValueError(f'OSM file not found: {args.osm_file}')
+    bbox = None
+    if args.bbox:
+        w, s, e, n = args.bbox
+        bbox = (s, w, n, e)
+    args.output_dir.mkdir(parents=True, exist_ok=True)
 
-    ways, node_lat, node_lon = extract_ways(bbox=args.bbox, osm_file=args.osm_file)
+    ways, node_lat, node_lon = extract_ways(args.osm_file, bbox=bbox)
     ways      = merge_connected_ways(ways)
-    node_elev = lookup_elevations(node_lat, node_lon, source=args.elevation_source,
-                                  cache_dir=args.elevation_cache, elevation_raster=args.elevation_raster)
+    node_elev = lookup_elevations(node_lat, node_lon, source=args.elevation_source, cache_dir=args.elevation_cache)
     ways      = split_ways_at_direction_changes(ways, node_elev, min_prominence_m=args.min_prominence)
-    ways      = trim_ways_to_climb_cores(ways, node_lat, node_lon, node_elev, min_segment_m=args.merge_segments)
-    if args.database_only:
-        build_climbs_database(ways, node_lat, node_lon, node_elev, db_path, min_segment_m=args.merge_segments)
-    else:
-        build_geojson(ways, node_lat, node_lon, node_elev, min_segment_m=args.merge_segments,
-                      way_min_grad=args.way_min_grad, db_path=db_path, out_path=geojson_path)
+    ways      = trim_ways_to_climb_cores(ways, node_lat, node_lon, node_elev)
+    build_climbs_database(ways, node_lat, node_lon, node_elev, db_path)
     from .dataset_metadata import write_metadata
     write_metadata(db_path, [args.elevation_source])
-    print_next_steps(db_path, ways_path)
+    print_next_steps(ways_path)
 
 
 if __name__ == '__main__':

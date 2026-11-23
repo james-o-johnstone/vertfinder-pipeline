@@ -4,8 +4,8 @@
 
 Record both revisions, dirty diffs, source/input hashes, effective configuration,
 build reports, database schema and matching tile archives. Inspect the actual
-pipeline, tests and eligibility functions in the selected checkout. Locate the
-user's candidate worktree instead of assuming the root checkout is current.
+pipeline, tests and eligibility functions in the selected checkout. Confirm which
+checkout or worktree holds the candidate change.
 
 Compare a pre-change baseline against the candidate on the **same OSM geometry,
 DEM tiles, interpolation and processing settings**. If other changes are present,
@@ -17,7 +17,7 @@ Discover supported commands in that revision. Typical places to inspect are
 `process.py`, `way_chaining.py`, `elevation_sources.py`, `disk_pipeline.py`,
 `regional_build.py`, `regional_artifacts.py` and `tests/`; not every branch has
 all of them. Check available script help and output-path behavior before running.
-Use the documented Python environment; worktrees may share the root `env/`.
+Use the documented Python environment.
 Do not run a default rebuild that deletes a database or replace the active tiles.
 
 Record separately:
@@ -32,10 +32,9 @@ Record separately:
 - Which child keeps the parent ID, how extra children are named, and how discarded
   pieces appear in intermediate GeoJSON, database, tiles and API results.
 
-The last agreed launch minimums were **200 m / 5%**, with **5 m** reversal
-prominence. Verify the compared branches' actual values; do not silently change
-them to make a candidate pass. Historical 500 m searches were query filters,
-not proof of the current build threshold.
+The current minimums are **200 m / 5%**, with **5 m** reversal prominence (see
+`docs/processing.md`). Verify the compared branches' actual values; do not silently
+change them to make a candidate pass.
 
 ## 2. Structural and whole-output checks
 
@@ -102,7 +101,7 @@ Minimum control set, using the production pipeline's rounding/stage order:
 | Genuine summit/descent and valley/ascent beyond configured prominence | Preserve justified reversals and source portions |
 | 199 m at 10%; 200 m at 4.9%, 5% and 8% | Exact inclusion/exclusion and rounding boundaries |
 | 200 m at 5% up, then 200 m at 5% down | Both real threshold legs have 10 m rise; detect lost qualifying legs |
-| Flat 200 m with an erroneous 10 m endpoint | A false hill is possible; preserving endpoints is not a cure |
+| Flat 200 m with an erroneous 10 m endpoint | A false climb is possible; preserving endpoints is not a cure |
 | Uneven node spacing, tiny terminal slice, reversed input and missing heights | Window/node-boundary artifacts, traversal and documented nodata behavior |
 
 For splitting, locate the actual valley/drop, internal low-score interval or
@@ -157,7 +156,7 @@ random/stratified estimates separate; report sampling weights if estimating a
 population rate. Include vanished and nonqualifying children to avoid survivor
 bias. Report parent-weighted and length/gain-weighted effects where informative.
 
-For representative cases, verify matching candidate DB/tiles/API: selected ID,
+For representative cases, verify the candidate database, tiles and any app serving them: selected ID,
 map geometry, profile endpoints, reported distance/grade, child selection and
 whether remnants are actually selectable. Use isolated servers or explicit
 artifact routing. An HTTP 200 or clean DB does not validate climb semantics.
@@ -176,10 +175,10 @@ Resolve current geometry/location before using historic OSM IDs.
 
 | Case | Lesson to retain |
 |---|---|
-| Mount Sanitas / Sanitas Valley, Boulder | Earlier Skadi profiles fragmented; later Copernicus profiles were already continuous. An old source-specific smoothing win does not transfer automatically. |
+| Mount Sanitas / Sanitas Valley, Boulder | Earlier SRTM (Skadi) profiles fragmented; later Copernicus profiles were already continuous. An old source-specific smoothing win does not transfer automatically. |
 | Grouse Grind, Vancouver | A namesake elsewhere caused a false match. Selected steps way 236153221 was only one component, not the whole trail; steps eligibility changed after the early audit. |
-| Uetlibergweg / Uetlibergstrasse | Distinguish the sustained ascent from a short source-way control and from a merged hill sharing a base ID. |
-| Alte Stechelbergstrasse, Switzerland; historic way 316669298 | Skadi produced extreme false gradients; Copernicus reduced the spike but Swiss terrain still contradicted a qualifying road climb. Smoother is not necessarily correct. |
+| Uetlibergweg / Uetlibergstrasse | Distinguish the sustained ascent from a short source-way control and from a merged climb sharing a base ID. |
+| Alte Stechelbergstrasse, Switzerland; historic way 316669298 | SRTM (Skadi) produced extreme false gradients; Copernicus reduced the spike but Swiss terrain still contradicted a qualifying road climb. Smoother is not necessarily correct. |
 | Troopers Hill-area / Leigh Woods / selected Box Hill geometry | Independent terrain contradicted some qualifying DEM-derived profiles. Preserve exact geometry and unresolved source/structure context. |
 | Park Street, Constitution Hill, Marlborough Hill, steeper Bristol footway | Useful urban continuity controls; nearby roads and duplicate names need location checks. |
 | Archfield Road | A positive local continuity case for filtering is not justification for global smoothing. |

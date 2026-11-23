@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pipeline.launch_extract import _report_digest
+from pipeline.osm_extract import _report_digest
 from pipeline.processing_groups import prepare_groups
 from pipeline.regional_build import atomic_json, read_json
 from pipeline.source_ownership import audit_ownership

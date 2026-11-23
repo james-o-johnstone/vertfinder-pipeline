@@ -25,11 +25,11 @@ SOURCE_FILES = [ROOT / name for name in (
     'package-lock.json',
     'pipeline/regional_assembly.py', 'scripts/assemble-regions.py',
     'pipeline/build_resources.py', 'pipeline/processing_groups.py', 'pipeline/source_ownership.py',
-    'pipeline/launch_extract.py', 'pipeline/launch_acquisition.py', 'pipeline/coverage_geometry.py',
+    'pipeline/osm_extract.py', 'pipeline/osm_acquisition.py', 'pipeline/coverage_geometry.py',
     'pipeline/disk_graph.py', 'pipeline/disk_chaining.py', 'pipeline/disk_pipeline.py',
     'pipeline/regional_resume.py',
     'pipeline/viewfinder.py', 'pipeline/dataset_metadata.py', 'pipeline/gap_model.py', 'pipeline/gap_model.json',
-    'scripts/prepare-processing-groups.py', 'scripts/prepare-launch-extract.py',
+    'scripts/prepare-processing-groups.py', 'scripts/prepare-osm-extract.py',
 )]
 BUILD_OPTIONS = {'min_dist_m': 200, 'min_avg_grad': 5, 'min_prominence_m': 5,
                  'elevation_source': 'copernicus', 'distribution': 'AWS GLO-30 2021',

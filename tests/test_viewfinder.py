@@ -23,8 +23,8 @@ class ViewfinderTest(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.cache = Path(self.temporary.name)
 
-    def test_default_source_is_the_adopted_viewfinder_collection(self):
-        self.assertEqual(process.build_parser().parse_args([]).elevation_source, 'viewfinder')
+    def test_default_source_is_viewfinder(self):
+        self.assertEqual(process.build_parser().parse_args(['--osm-file', 'input.osm']).elevation_source, 'viewfinder')
 
     def test_cached_hgt_bilinear_sampling_preserves_metres_and_zero(self):
         (self.cache / 'N51W003.hgt').write_bytes(hgt_bytes())

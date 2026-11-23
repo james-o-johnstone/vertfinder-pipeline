@@ -1,8 +1,8 @@
 # Regional assembly
 
 Assemble completed [regional builds](regional-builds.md) into one `climbs.db`,
-one way GeoJSON and one `gradients.pmtiles`. Hill thresholds remain 200 m / 5%;
-geometry/statistics are copied without resampling and existing hill IDs are retained.
+one way GeoJSON and one `gradients.pmtiles`. Climbs are copied as built: geometry and
+statistics are not resampled and climb IDs are kept.
 
 ## Manifest and command
 
@@ -31,18 +31,18 @@ env/bin/python scripts/assemble-regions.py --manifest assembly.json
 ```
 
 Input reports must be completed supported-runner builds with matching region IDs,
-effective options and current pipeline signatures. The signature records hill
-processor/joiner/elevation code, the disk-backed backend and relevant Python dependency versions. Older reports
-without signatures must be rebuilt through the supported runner. Input artifact
+effective options and current pipeline signatures. The signature records the climb
+processor, joiner and elevation code, the disk-backed backend and relevant Python
+dependency versions. Reports without signatures must be rebuilt. Input artifact
 hashes and structural checks run before assembly, after processing and before reuse.
 
 ## Deduplication and overlap checks
 
 - Same ID and identical metadata/semantic geometry: include once, recording contributing regions.
 - Same ID with different content: fail with the conflicting ID/region.
-- Exact coordinate edges shared by differently identified hills in different regions:
+- Exact coordinate edges shared by differently identified climbs in different regions:
   fail with the involved IDs/regions. Edge direction does not affect this check.
-- Within-region overlaps retain existing processing semantics.
+- Overlaps within one region are left as the regional build produced them.
 
 A disk-backed staging index tracks every region's ownership, including duplicate
 copies. Input order does not change combined rows or generated way GeoJSON. PMTiles
@@ -50,7 +50,7 @@ compression bytes are not guaranteed identical across independent builds.
 
 This is not full cross-border reconciliation. Coordinate edits, differently
 subdivided edges and below-threshold source portions are not completely detectable
-from the existing hill databases. Conflicts need input/reconciliation work; the
+from the climb databases alone. Conflicts need input/reconciliation work; the
 assembler does not silently rename IDs, choose a conflicting copy or invent joins.
 
 ## Attempts and validation
@@ -69,6 +69,5 @@ Tippecanoe uses one thread and no feature-dropping options. After supervisor
 acceptance and completed-pointer publication, assembly removes its staging database and tiling scratch. Failed
 attempts retain them for diagnosis; completed artifacts and source datasets remain.
 
-Assembly outputs are local intermediates. Supplied snapshots/coverage are not thereby
-verified. Automated elevation-quality handling is deferred in favour of the existing
-bad-climb reporting feature. Deployment and international discovery remain separate.
+Assembly does not verify the supplied OSM snapshots or coverage, or the accuracy of the
+elevation data.

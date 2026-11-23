@@ -1,15 +1,16 @@
 # Regional builds
 
-Build local OSM extracts into verified regional intermediates with the existing
-200 m / 5% hill algorithm, native-node core selection and bilinear Viewfinder 1″
-(default), or explicit Copernicus GLO-30 (AWS 2021). Builds run
-sequentially in separate Python processes and reuse matching, verified results.
+Build local OSM extracts into verified regional climb databases and tiles, using the
+same 200 m / 5% climb rules as the [processor](processing.md) and bilinear Viewfinder 1″
+(default) or Copernicus GLO-30 (AWS 2021) elevation. Unlike the processor, builds keep
+the graph on disk, so countries fit in a few GiB of RAM. Builds run sequentially in
+separate Python processes and reuse matching, verified results.
 
 ## Inputs and tools
 
-Use the existing Python environment with osmium, numpy, rasterio, requests and
-tqdm. Install the project's locked npm dependencies with `npm ci`; Node, the
-`pmtiles` package and tippecanoe must be available. No API server is needed.
+Use the Python environment from the [README](../README.md#setup). Install the locked
+npm dependencies with `npm ci`; Node, the `pmtiles` package and tippecanoe must be
+available.
 
 The checkout pins Node.js **22.16.0** in `.tool-versions`. Run from the checkout
 with that version for the full build and assembly; a tool-version change during
@@ -64,7 +65,7 @@ the whole region's ways, node-location index and joining arrays in RAM. Extracti
 scans ways and nodes separately; joining uses global source-aware topology on
 disk. Elevations are sampled in batches of 262,144 nodes with a 2 GiB byte-bounded
 LRU cache of decoded terrain tiles, and each joined chain is
-split and written individually. Climb rules and IDs match the in-memory reference
+split and written individually. Climb rules and IDs match the in-memory
 processor. Memory includes the current chain, so the report records its maximum
 node count as well as aggregate worker RSS.
 
@@ -101,10 +102,8 @@ cover the complete graph. Changing cache size or batch size does not authorize a
 change to the bilinear calculation or float32 storage.
 
 Sampling compatibility pins the whole elevation implementation plus decoding and
-wrapper methods. A legacy checkpoint without those full pins requires an explicit
-cache-only transition tied to the original descriptor and exact-height comparison
-evidence for the current implementation; it is not silently re-signed. The original
-checkpoint and failed attempt remain intact.
+wrapper methods. A checkpoint whose report lacks that signature is rejected. The
+original checkpoint and failed attempt remain intact.
 
 The 2 GiB cache bounds retained raster arrays, not all temporary allocations. The
 6 GiB process-group stop remains sampled rather than an instantaneous OS hard cap.
@@ -117,7 +116,7 @@ not a verified underlying OSM timestamp. Unknown fields are rejected.
 Optional `coverage` names a GeoJSON file containing Polygon/MultiPolygon geometry,
 a Feature, or a nonempty FeatureCollection of those geometries. Coordinates must
 be finite WGS84 and rings closed. Coverage is recorded as declared/unverified;
-omission is recorded as not declared. Neither establishes supported product coverage.
+omission is recorded as not declared.
 
 The output root and elevation cache must be disjoint. Keep the manifest, inputs
 and coverage files outside the output root. The runner rejects output roots that
@@ -159,7 +158,7 @@ algorithm code, Python/dependency versions and tile-tool versions/options. Outpu
 hashes and structural checks run again before reuse. Changes or corruption cause
 a new attempt; successful artifacts are never overwritten.
 
-A region with zero qualifying hills completes with an empty database and way
+A region with zero qualifying climbs completes with an empty database and way
 FeatureCollection, `tile_status: empty`, and **no PMTiles archive**. Missing tiles
 for a nonempty result are a failure.
 
@@ -181,17 +180,3 @@ check, supplemented by sampled runtime monitoring; neither is a hard runtime cap
 These artifacts are inputs for quality review and boundary-aware assembly.
 Completion does not certify terrain accuracy, consistent release snapshots,
 border deduplication or readiness to deploy.
-
-## Processor-only commands
-
-```bash
-env/bin/python -m pipeline --osm-file INPUT --output-dir OUTPUT --database-only --elevation-cache CACHE
-env/bin/python -m pipeline --output-dir OUTPUT --tiles
-env/bin/python -m pipeline --output-dir OUTPUT --recompute-avg-grad
-```
-
-Omit `--database-only` to retain the legacy segment GeoJSON output. Explicit local
-OSM input bypasses the UK downloader. Explicit legacy Skadi sampling accepts
-`--elevation-source skadi --elevation-raster RASTER`; the regional runner itself
-supports Viewfinder 1″ and explicit Copernicus. Source selection is recorded in
-reports and persisted dataset provenance.
