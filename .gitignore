@@ -10,3 +10,4 @@ climbs.db
 *.osm.pbf
 viewfinder_tiles/
 copernicus_tiles/
+benchmark-data/
