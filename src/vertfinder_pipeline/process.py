@@ -46,7 +46,7 @@ from .way_chaining import chain_ways, slice_source_parts, source_properties
 try:
     import osmium
 except ImportError:
-    sys.exit('Missing dependency: pip install osmium')
+    sys.exit('Missing dependency osmium: run uv sync')
 
 
 # ── Config ─────────────────────────────────────────────────────────────────────
@@ -311,17 +311,20 @@ def extract_ways(osm_path: str | Path, bbox: Bounds | None = None) -> tuple[list
     if not osm_file.exists():
         sys.exit(f'OSM file not found: {osm_file}')
     handler = WayHandler(bbox=bbox)
-    with tempfile.TemporaryDirectory(dir=osm_file.parent, prefix='.node-index-') as scratch:
-        for idx in ('flex_mem', 'sparse_mem_array', f'dense_file_array,{Path(scratch) / "nodes.idx"}'):
-            try:
+    for idx in ('flex_mem', 'sparse_mem_array', 'dense_file_array'):
+        try:
+            if idx == 'dense_file_array':
+                with tempfile.TemporaryDirectory(dir=osm_file.parent, prefix='.node-index-') as scratch:
+                    handler.apply_file(str(osm_file), locations=True, idx=f'{idx},{Path(scratch) / "nodes.idx"}')
+            else:
                 handler.apply_file(str(osm_file), locations=True, idx=idx)
-                break
-            except Exception as e:
-                last_err = e
-                handler.ways = []
-                handler.raw_nodes = []
-        else:
-            sys.exit(f'Failed to parse OSM file: {last_err}')
+            break
+        except Exception as e:
+            last_err = e
+            handler.ways = []
+            handler.raw_nodes = []
+    else:
+        sys.exit(f'Failed to parse OSM file: {last_err}')
 
     total_occurrences = sum(len(nodes) for nodes in handler.raw_nodes)
     print(f'\n    {len(handler.ways):,} highway ways | {total_occurrences:,} node references')

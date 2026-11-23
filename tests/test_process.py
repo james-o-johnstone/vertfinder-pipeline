@@ -692,6 +692,16 @@ class SourceExtractionTest(unittest.TestCase):
             [(1, 2, 2, 3)],
         )
 
+    def test_parses_from_read_only_directory_without_writing_beside_input(self):
+        write_osm(self.path, {1: (51, -2), 2: (51, -1.999)}, [{'id': 7, 'nodes': [1, 2], 'tags': {'highway': 'path'}}])
+        directory = self.path.parent
+        directory.chmod(0o555)
+        self.addCleanup(directory.chmod, 0o755)
+        with redirect_stdout(StringIO()):
+            ways, _, _ = process.extract_ways(self.path)
+        self.assertEqual([way['id'] for way in ways], [7])
+        self.assertEqual(list(directory.iterdir()), [self.path])
+
     def test_invalid_osm_preserves_parse_failure(self):
         self.path.write_text('<osm version="0.6"><way')
         with self.assertRaisesRegex(SystemExit, 'Failed to parse OSM file'), redirect_stdout(StringIO()):

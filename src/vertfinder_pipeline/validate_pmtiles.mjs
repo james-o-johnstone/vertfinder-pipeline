@@ -97,7 +97,7 @@ async function validate(path) {
 }
 
 try {
-  if (process.argv.length !== 3) throw new Error('Usage: node scripts/validate-pmtiles.mjs PATH');
+  if (process.argv.length !== 3) throw new Error('Usage: node src/vertfinder_pipeline/validate_pmtiles.mjs PATH');
   console.log(JSON.stringify(await validate(process.argv[2])));
 } catch (error) {
   console.error(error.message);
