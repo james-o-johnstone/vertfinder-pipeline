@@ -1,6 +1,6 @@
 import array
-import hashlib
 import math
+import sqlite3
 from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
@@ -16,6 +16,7 @@ from .models import Float32Array, Float64Array, JsonObject, Way
 
 def sample_graph_elevations(
     store: GraphStore,
+    heights_path: str | Path,
     cache_dir: str | Path,
     *,
     batch_size: int = 262144,
@@ -25,69 +26,47 @@ def sample_graph_elevations(
     if type(batch_size) is not int or batch_size < 1:
         raise ValueError('Elevation batch size must be a positive integer')
     sampler = make_sampler(elevation_source, cache_dir, cache_bytes=cache_bytes)
-    total, reused = store.db.execute('SELECT count(*),count(elevation) FROM nodes').fetchone()
-    store.db.execute("""CREATE TABLE IF NOT EXISTS elevation_inputs(
-        source TEXT,tile TEXT,sha256 TEXT,PRIMARY KEY(source,tile))""")
-    provenance = store.db.execute('SELECT source,tile,sha256 FROM elevation_inputs').fetchall()
-    if any(source != elevation_source for source, _, _ in provenance):
-        raise ValueError('Stored heights use another elevation source')
-    if elevation_source == 'viewfinder' and reused and not provenance:
-        raise ValueError('Stored Viewfinder heights require sampled tile provenance')
-    for _, name, expected in provenance:
-        if Path(name).name != name:
-            raise ValueError('Invalid sampled elevation tile name')
-        path = Path(cache_dir) / name
-        if not path.is_file() and not sampler.store.download(path):
-            raise ValueError(f'Previously sampled elevation tile is unavailable: {name}')
-        with path.open('rb') as tile:
-            actual = hashlib.file_digest(tile, 'sha256').hexdigest()
-        if actual != expected:
-            raise ValueError(f'Previously sampled elevation tile changed: {name}')
-        sampler.store.used_tiles[name] = expected
-    valid, sampled = reused, 0
-    last_id: int | None = None
-    print(f'    elevations: reusing {reused:,} stored heights; {total - reused:,} nodes remain', flush=True)
-    while True:
-        predicate, parameters = ('', ()) if last_id is None else ('AND id>?', (last_id,))
-        batch = store.db.execute(
-            f"""SELECT id,latitude,longitude FROM nodes
-            WHERE elevation IS NULL {predicate} ORDER BY id LIMIT ?""",
-            (*parameters, batch_size),
-        ).fetchall()
-        if not batch:
-            break
-        store.check_disk()
-        identifiers, latitudes, longitudes = zip(*batch, strict=True)
-        heights = sampler.sample(latitudes, longitudes)
-        store.db.executemany(
-            'INSERT OR IGNORE INTO elevation_inputs VALUES (?,?,?)',
-            ((elevation_source, name, digest) for name, digest in sampler.store.used_tiles.items()),
-        )
-        store.db.executemany(
-            'UPDATE nodes SET elevation=? WHERE id=?',
-            (
-                (float(height) if math.isfinite(height) else None, identifier)
-                for identifier, height in zip(identifiers, heights, strict=True)
-            ),
-        )
-        valid += int(np.isfinite(heights).sum())
-        sampled += len(batch)
-        last_id = batch[-1][0]
-        store.db.commit()
-        store.checkpoint(f'elevations: {sampled:,} newly sampled, {reused:,} reused, {total:,} total', len(batch))
-    if reused + sampled != total:
-        raise RuntimeError('Elevation continuation did not visit every pending node')
+    heights_file = Path(heights_path)
+    heights_file.unlink(missing_ok=True)
+    total = store.db.execute('SELECT count(*) FROM nodes').fetchone()[0]
+    valid = sampled = 0
+    with closing(sqlite3.connect(heights_file)) as heights:
+        heights.executescript("""
+            CREATE TABLE heights(id INTEGER PRIMARY KEY, elevation REAL);
+            CREATE TABLE elevation_inputs(source TEXT, tile TEXT, sha256 TEXT, PRIMARY KEY(source, tile));
+        """)
+        cursor = store.db.execute('SELECT id,latitude,longitude FROM nodes ORDER BY id')
+        while batch := cursor.fetchmany(batch_size):
+            store.check_disk()
+            identifiers, latitudes, longitudes = zip(*batch, strict=True)
+            values = sampler.sample(latitudes, longitudes)
+            heights.executemany(
+                'INSERT OR IGNORE INTO elevation_inputs VALUES (?,?,?)',
+                ((elevation_source, name, digest) for name, digest in sampler.store.used_tiles.items()),
+            )
+            heights.executemany(
+                'INSERT INTO heights VALUES (?,?)',
+                (
+                    (identifier, float(height))
+                    for identifier, height in zip(identifiers, values, strict=True)
+                    if math.isfinite(height)
+                ),
+            )
+            heights.commit()
+            valid += int(np.isfinite(values).sum())
+            sampled += len(batch)
+            store.checkpoint(f'elevations: {sampled:,} of {total:,} sampled', len(batch))
+        inputs = [
+            {'source': source, 'tile': tile, 'sha256': digest}
+            for source, tile, digest in heights.execute(
+                'SELECT source,tile,sha256 FROM elevation_inputs ORDER BY source,tile'
+            )
+        ]
     return {
         'valid_elevation_nodes': valid,
         'missing_elevation_nodes': total - valid,
-        'elevation_inputs': [
-            {'source': source, 'tile': tile, 'sha256': digest}
-            for source, tile, digest in store.db.execute(
-                'SELECT source,tile,sha256 FROM elevation_inputs ORDER BY source,tile'
-            )
-        ],
-        'reused_elevation_nodes': reused,
         'sampled_elevation_nodes': sampled,
+        'elevation_inputs': inputs,
     }
 
 
