@@ -5,22 +5,24 @@ import re
 import subprocess
 import uuid
 from pathlib import Path
+from typing import Any
 
 from . import process
 from . import regional_build as rb
+from .models import JsonObject
 from .osm_acquisition import osm_timestamp
 from .osm_extract import _report_digest, extract_fingerprint
 from .source_ownership import audit_ownership, ownership_signature
 
 
-def _digest(value):
+def _digest(value: object) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
-def load_group_manifest(path):
-    path = Path(path).resolve()
+def load_group_manifest(manifest: str | Path) -> JsonObject:
+    path = Path(manifest).resolve()
     manifest_hash = rb.hash_file(path)
-    config = rb.read_json(path)
+    config: JsonObject = rb.read_json(path)
     rb._fields(
         config,
         {
@@ -129,7 +131,7 @@ def load_group_manifest(path):
     return config
 
 
-def _input_state(config):
+def _input_state(config: JsonObject) -> dict[str, str]:
     files = {config['manifest_path'], config['regions_manifest']}
     for region in config['members'].values():
         files.update(region[name] for name in ('osm_file', 'coverage') if name in region)
@@ -142,7 +144,7 @@ def _input_state(config):
     return state
 
 
-def _attempt_from_pointer(directory, fingerprint, name='completed.json'):
+def _attempt_from_pointer(directory: Path, fingerprint: str, name: str = 'completed.json') -> Path | None:
     pointer = directory / name
     if pointer.is_symlink() or not pointer.is_file():
         return None
@@ -164,13 +166,13 @@ def _attempt_from_pointer(directory, fingerprint, name='completed.json'):
         return None
 
 
-def _merge_valid(attempt, fingerprint, hashes, timestamp):
+def _merge_valid(attempt: Path, fingerprint: str, hashes: dict[str, str], timestamp: str) -> bool:
     path = attempt / 'input.osm.pbf'
     report_path = path.with_name(path.name + '.report.json')
     if path.is_symlink() or report_path.is_symlink():
         return False
     try:
-        report = rb.read_json(report_path)
+        report: object = rb.read_json(report_path)
         return (
             isinstance(report, dict)
             and report.get('status') == 'completed'
@@ -188,8 +190,8 @@ def _merge_valid(attempt, fingerprint, hashes, timestamp):
         return False
 
 
-def _run(config, attempt, lock_fd, command):
-    observations = {}
+def _run(config: JsonObject, attempt: Path, lock_fd: int, command: list[str]) -> None:
+    observations: dict[str, Any] = {}
     try:
         code, _ = rb._run_child(
             command,
@@ -209,7 +211,7 @@ def _run(config, attempt, lock_fd, command):
         rb.atomic_json(attempt / 'supervisor.json', observations)
 
 
-def _prepare_group(config, group, state, lock_fd):
+def _prepare_group(config: JsonObject, group: JsonObject, state: dict[str, str], lock_fd: int) -> JsonObject:
     identifier = group['id']
     members = [config['members'][name] for name in group['members']]
     sources = sorted({member['osm_file'] for member in members})
@@ -264,10 +266,10 @@ def _prepare_group(config, group, state, lock_fd):
     }
 
 
-def run_audit_worker(request_path):
+def run_audit_worker(request_path: str | Path) -> None:
     request = rb.read_json(request_path)
     attempt = Path(request['attempt'])
-    report = {'status': 'running', 'stage': 'ownership-audit', 'fingerprint': request['fingerprint']}
+    report: JsonObject = {'status': 'running', 'stage': 'ownership-audit', 'fingerprint': request['fingerprint']}
     rb.atomic_json(attempt / 'report.json', report)
     try:
         report.update(
@@ -283,7 +285,7 @@ def run_audit_worker(request_path):
         raise
 
 
-def _audit(config, prepared, lock_fd):
+def _audit(config: JsonObject, prepared: dict[str, JsonObject], lock_fd: int) -> JsonObject:
     groups = [{'id': identifier, 'osm_file': value['osm_file']} for identifier, value in sorted(prepared.items())]
     hashes = {value['osm_file']: value['sha256'] for value in prepared.values()}
     signature = ownership_signature()
@@ -343,7 +345,7 @@ def _audit(config, prepared, lock_fd):
     return {'status': 'built', 'attempt': str(attempt), 'report': report}
 
 
-def prepare_groups(path):
+def prepare_groups(path: str | Path) -> JsonObject:
     config = load_group_manifest(path)
     root = Path(config['output_root'])
     root.mkdir(parents=True, exist_ok=True)
@@ -356,7 +358,7 @@ def prepare_groups(path):
         except BlockingIOError as error:
             raise RuntimeError('Another group preparation is active') from error
         state = _input_state(config)
-        prepared = {}
+        prepared: dict[str, JsonObject] = {}
         for group in config['groups']:
             rb._check_disk(config, root)
             print(f'groups: preparing {group["id"]}', flush=True)

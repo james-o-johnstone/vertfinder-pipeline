@@ -12,9 +12,11 @@ import unittest
 from contextlib import closing, redirect_stdout
 from io import StringIO
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 from vertfinder_pipeline import process, regional_assembly, regional_build
+from vertfinder_pipeline.models import Way
 from vertfinder_pipeline.regional_artifacts import hash_artifacts
 
 
@@ -26,7 +28,10 @@ class AssemblyFixture(unittest.TestCase):
 
     def database(self, name, specs, highway='path'):
         path = self.root / f'{name}.db'
-        ways, latitudes, longitudes, elevations = [], [], [], []
+        ways: list[Way] = []
+        latitudes: list[float] = []
+        longitudes: list[float] = []
+        elevations: list[float] = []
         for identifier, latitude, longitude, title in specs:
             first = len(latitudes)
             latitudes.extend([latitude] * 3)
@@ -197,7 +202,12 @@ class AssemblyLifecycleTest(AssemblyFixture):
         super().setUp()
         self.versions = regional_build.tool_versions()
         self.manifest = self.root / 'assembly.json'
-        self.data = {'version': 1, 'output_root': 'combined-builds', 'min_free_disk_gib': 0, 'regions': []}
+        self.data: dict[str, Any] = {
+            'version': 1,
+            'output_root': 'combined-builds',
+            'min_free_disk_gib': 0,
+            'regions': [],
+        }
 
     def report(self, identifier, specs):
         source = self.database(identifier, specs)
@@ -322,12 +332,13 @@ class AssemblyLifecycleTest(AssemblyFixture):
     def test_failed_or_incompatible_source_reports_never_publish(self):
         source = self.report('a', [(20, 51, -2, 'A')])
         original = json.loads(source.read_text())
-        for changes in [
+        mutations: list[dict[str, Any]] = [
             {'status': 'failed'},
             {'pipeline_signature': '0' * 64},
             {'build_kind': 'experiment'},
             {'options': {**original['options'], 'min_dist_m': 100}},
-        ]:
+        ]
+        for changes in mutations:
             source.write_text(json.dumps({**original, **changes}))
             with self.assertRaises(ValueError):
                 self.run_assembly()
@@ -336,14 +347,15 @@ class AssemblyLifecycleTest(AssemblyFixture):
     def test_manifest_types_unknown_keys_and_output_aliases_rejected(self):
         self.report('a', [])
         original = copy.deepcopy(self.data)
-        for changes in [
+        mutations: list[dict[str, Any]] = [
             {'version': True},
             {'unknown': 1},
             {'min_free_disk_gib': True},
             {'output_root': '.'},
             {'output_root': str(self.root / 'a')},
             {'output_root': str(regional_build.PACKAGE)},
-        ]:
+        ]
+        for changes in mutations:
             self.data = {**original, **changes}
             with self.assertRaises(ValueError):
                 self.run_assembly()

@@ -6,6 +6,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 import osmium
 
@@ -26,7 +27,7 @@ class AcquisitionTest(unittest.TestCase):
             writer.add_node(osmium.osm.mutable.Node(id=1, location=(1, 2)))
         self.body = pbf.read_bytes()
         self.mode = 'range'
-        self.requests = []
+        self.requests: list[Any] = []
         owner = self
 
         class Handler(BaseHTTPRequestHandler):

@@ -1,28 +1,26 @@
 import hashlib
 import json
-import math
 import sqlite3
 import subprocess
+from collections.abc import Iterable, Iterator
 from contextlib import closing
 from pathlib import Path
+from typing import Any, TextIO
 
 from . import process
 from .gap_model import gap_dist
-from .regional_build import PACKAGE, hash_file
+from .models import JsonObject
+from .regional_build import PACKAGE, _finite, hash_file
 
 
-def _database(path):
-    path = Path(path).resolve()
+def _database(database: str | Path) -> sqlite3.Connection:
+    path = Path(database).resolve()
     if not path.is_file():
         raise ValueError(f'Database missing: {path}')
     return sqlite3.connect(f'{path.as_uri()}?mode=ro', uri=True)
 
 
-def _finite(value):
-    return type(value) in (int, float) and math.isfinite(value)
-
-
-def _coordinates(line):
+def _coordinates(line: object) -> None:
     if not isinstance(line, list) or len(line) < 2:
         raise ValueError('Geometry must contain at least two coordinates')
     for position in line:
@@ -36,7 +34,7 @@ def _coordinates(line):
             raise ValueError('Invalid geometry coordinate')
 
 
-def validate_database(path):
+def validate_database(path: str | Path) -> dict[str, int]:
     try:
         with closing(_database(path)) as db:
             if db.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
@@ -90,7 +88,7 @@ def validate_database(path):
                 segments = json.loads(geometry)
                 if not isinstance(segments, list) or not segments:
                     raise ValueError(f'Empty hill geometry: {identifier}')
-                grad_dist = []
+                grad_dist: list[tuple[float, float]] = []
                 for segment in segments:
                     _coordinates(segment['coords'])
                     if not _finite(segment['gradient']):
@@ -109,30 +107,30 @@ def validate_database(path):
 
 
 class _JSONStream:
-    def __init__(self, source):
+    def __init__(self, source: TextIO) -> None:
         self.source = source
         self.buffer = ''
         self.eof = False
         self.decoder = json.JSONDecoder()
 
-    def _fill(self):
+    def _fill(self) -> None:
         chunk = self.source.read(65536)
         self.buffer += chunk
         self.eof = not chunk
 
-    def peek(self):
+    def peek(self) -> str:
         self.buffer = self.buffer.lstrip()
         while not self.buffer and not self.eof:
             self._fill()
             self.buffer = self.buffer.lstrip()
         return self.buffer[:1]
 
-    def take(self, character):
+    def take(self, character: str) -> None:
         if self.peek() != character:
             raise ValueError(f'Expected GeoJSON token {character}')
         self.buffer = self.buffer[1:]
 
-    def value(self):
+    def value(self) -> Any:
         self.peek()
         while True:
             try:
@@ -145,11 +143,11 @@ class _JSONStream:
                 self._fill()
 
 
-def _features(path):
+def _features(path: str | Path) -> Iterator[Any]:
     with Path(path).open() as source:
         stream = _JSONStream(source)
         stream.take('{')
-        fields = set()
+        fields: set[str] = set()
         collection_type = None
         while stream.peek() != '}':
             key = stream.value()
@@ -180,13 +178,13 @@ def _features(path):
             raise ValueError('Invalid FeatureCollection')
 
 
-def _feature_hash(feature):
+def _feature_hash(feature: object) -> str:
     return hashlib.sha256(
         json.dumps(feature, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
     ).hexdigest()
 
 
-def validate_way_geojson(path, database):
+def validate_way_geojson(path: str | Path, database: str | Path) -> dict[str, int]:
     try:
         with closing(_database(database)) as db:
             db.execute('CREATE TEMP TABLE expected_features (digest TEXT PRIMARY KEY, remaining INTEGER)')
@@ -222,15 +220,15 @@ def validate_way_geojson(path, database):
         raise ValueError(f'Invalid way GeoJSON {path}: {error}') from error
 
 
-def hash_artifacts(attempt, names):
+def hash_artifacts(attempt: str | Path, names: Iterable[str]) -> dict[str, dict[str, Any]]:
     return {
         name: {'sha256': hash_file(Path(attempt) / name), 'bytes': (Path(attempt) / name).stat().st_size}
         for name in names
     }
 
 
-def validate_attempt(attempt, report):
-    attempt = Path(attempt).resolve()
+def validate_attempt(attempt_dir: str | Path, report: JsonObject) -> JsonObject:
+    attempt = Path(attempt_dir).resolve()
     empty = report.get('tile_status') == 'empty'
     if report.get('status') != 'completed' or report.get('tile_status') not in ('empty', 'completed'):
         raise ValueError('Attempt is not completed')
@@ -243,7 +241,7 @@ def validate_attempt(attempt, report):
             raise ValueError(f'Missing or aliased artifact: {name}')
     if hash_artifacts(attempt, names) != report['artifacts']:
         raise ValueError('Artifact hashes/sizes disagree')
-    result = {
+    result: JsonObject = {
         **validate_database(attempt / 'climbs.db'),
         **validate_way_geojson(attempt / 'gradients-ways.geojson', attempt / 'climbs.db'),
     }

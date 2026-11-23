@@ -2,16 +2,18 @@ import array
 import itertools
 import json
 from collections import Counter
+from collections.abc import Iterable, Iterator
 from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 
 from .disk_graph import GraphStore, pack_nodes, unpack_nodes
+from .models import SourcePart, Way
 from .way_chaining import _compatible, _id_key, _Section, _source_sections, source_properties
 
 
-def _schema(store):
+def _schema(store: GraphStore) -> None:
     store.db.executescript("""
         CREATE TABLE fragments (
             id INTEGER PRIMARY KEY, way_key TEXT, kind INTEGER, number INTEGER, text TEXT,
@@ -41,12 +43,12 @@ def _schema(store):
     """)
 
 
-def _identity(identifier):
+def _identity(identifier: object) -> tuple[str, int, int, str]:
     kind, value = _id_key(identifier)
     return json.dumps(int(value) if kind == 0 else value), kind, value if kind == 0 else 0, value if kind else ''
 
 
-def _import_fragments(store, ways):
+def _import_fragments(store: GraphStore, ways: Iterable[Way]) -> None:
     for way in ways:
         parts = way.get('source_parts')
         if parts is None:
@@ -91,15 +93,16 @@ def _import_fragments(store, ways):
     store.db.commit()
 
 
-def _canonical_sources(store):
+def _canonical_sources(store: GraphStore) -> None:
     rows = store.db.execute(
         'SELECT way_key,lo,hi,nodes,tags,pavement FROM fragments ORDER BY kind,number,text,lo,hi DESC'
     )
     count = 0
     for key, group in itertools.groupby(rows, key=lambda row: row[0]):
-        originals = []
-        compact = {}
-        ways = []
+        originals: list[int] = []
+        compact: dict[int, int] = {}
+        ways: list[Way] = []
+        way_id = json.loads(key)
         for _, low, high, blob, tags, pavement in group:
             indices = array.array('I')
             for node in unpack_nodes(blob):
@@ -107,19 +110,23 @@ def _canonical_sources(store):
                     compact[node] = len(originals)
                     originals.append(node)
                 indices.append(compact[node])
+            part_tags = json.loads(tags)
             ways.append(
                 {
+                    'id': way_id,
+                    'name': part_tags.get('name', ''),
+                    'highway': part_tags.get('highway', ''),
                     'nodes': indices,
                     'pavement': bool(pavement),
                     'source_parts': [
                         {
-                            'way_id': json.loads(key),
+                            'way_id': way_id,
                             'start': 0,
                             'end': len(indices) - 1,
                             'source_start': low,
                             'source_end': high,
                             'reversed': False,
-                            'tags': json.loads(tags),
+                            'tags': part_tags,
                             'pavement': bool(pavement),
                         }
                     ],
@@ -161,12 +168,12 @@ def _canonical_sources(store):
     store.check_disk()
 
 
-def _split_sections(store):
+def _split_sections(store: GraphStore) -> None:
     count = 0
     for _, key, low, _, blob, tags, pavement, overlap in store.db.execute('SELECT * FROM sources ORDER BY id'):
         nodes = unpack_nodes(blob)
         repeated = {n for n, c in Counter(nodes).items() if c > 1}
-        junctions = set()
+        junctions: set[int] = set()
         for start in range(0, len(nodes), 500):
             batch = nodes[start : start + 500]
             marks = ','.join('?' for _ in batch)
@@ -191,13 +198,15 @@ def _split_sections(store):
                 (key, low + lo, low + hi, pack_nodes(nodes[lo : hi + 1]), tags, pavement, overlap),
             )
             index = cursor.lastrowid
+            if index is None:
+                raise RuntimeError('Section insert did not return a row id')
             store.db.executemany('INSERT INTO ports VALUES (?,?)', ((2 * index, nodes[lo]), (2 * index + 1, nodes[hi])))
             count += 1
         store.checkpoint(f'join: {count:,} graph sections', len(nodes))
     store.db.commit()
 
 
-def _section(store, identifier):
+def _section(store: GraphStore, identifier: int) -> _Section:
     key, lo, hi, blob, tags, pavement, overlapping = store.db.execute(
         'SELECT way_key,lo,hi,nodes,tags,pavement,overlapping FROM sections WHERE id=?', (identifier,)
     ).fetchone()
@@ -212,8 +221,11 @@ def _section(store, identifier):
     )
 
 
-def _continuations(store):
-    load = lru_cache(maxsize=4096)(lambda identifier: _section(store, identifier))
+def _continuations(store: GraphStore) -> int:
+    @lru_cache(maxsize=4096)
+    def load(identifier: int) -> _Section:
+        return _section(store, identifier)
+
     maximum = 0
     for (node,) in store.db.execute('SELECT DISTINCT node FROM ports ORDER BY node'):
         ports = [p for (p,) in store.db.execute('SELECT port FROM ports WHERE node=? ORDER BY port', (node,))]
@@ -226,7 +238,7 @@ def _continuations(store):
                 other for other in ports if other != port and _compatible(first, side, load(other // 2), other % 2)
             ]
             original = [other for other in compatible if load(other // 2).way_id == first.way_id]
-            other = None
+            other: int | None = None
             if len(original) == 1:
                 other = original[0]
             elif not original and degree == 2 and len(ports) == 2 and len(compatible) == 1:
@@ -244,16 +256,16 @@ def _continuations(store):
     return maximum
 
 
-def _pair(store, port):
+def _pair(store: GraphStore, port: int) -> int | None:
     row = store.db.execute('SELECT other FROM pairs WHERE port=?', (port,)).fetchone()
-    return row[0] if row else None
+    return int(row[0]) if row else None
 
 
-def _visited(store, section):
+def _visited(store: GraphStore, section: int) -> bool:
     return bool(store.db.execute('SELECT visited FROM sections WHERE id=?', (section,)).fetchone()[0])
 
 
-def _start(store, seed):
+def _start(store: GraphStore, seed: int) -> int:
     store.db.execute('DELETE FROM walk')
     port = seed * 2
     while (other := _pair(store, port)) is not None:
@@ -266,19 +278,19 @@ def _start(store, seed):
     return port
 
 
-def _assemble(store):
+def _assemble(store: GraphStore) -> tuple[int, int]:
     count = maximum = 0
     for (seed,) in store.db.execute('SELECT id FROM sections ORDER BY id'):
         if _visited(store, seed):
             continue
         port = _start(store, seed)
         nodes = array.array('q')
-        parts = []
+        parts: list[SourcePart] = []
         store.db.execute('DELETE FROM chain_edges')
         while not _visited(store, port // 2):
             index, side = port // 2, port % 2
             section = _section(store, index)
-            values = section.nodes[::-1].tolist() if side else section.nodes.tolist()
+            values: list[int] = section.nodes[::-1].tolist() if side else section.nodes.tolist()
             edges = [(min(a, b), max(a, b)) for a, b in itertools.pairwise(values) if a != b]
             if len(set(edges)) != len(edges):
                 raise ValueError('Source section repeats a physical edge')
@@ -324,7 +336,7 @@ def _assemble(store):
     return count, maximum
 
 
-def build_chains(store, ways=None):
+def build_chains(store: GraphStore, ways: Iterable[Way] | None = None) -> dict[str, int]:
     _schema(store)
     _import_fragments(store, store.iter_source_ways() if ways is None else ways)
     _canonical_sources(store)
@@ -334,9 +346,9 @@ def build_chains(store, ways=None):
     return {'joined_ways': count, 'max_chain_nodes': maximum, 'max_endpoint_ports': maximum_ports}
 
 
-def iter_chains(store):
-    def compare(first, second):
-        def key(encoded):
+def iter_chains(store: GraphStore) -> Iterator[Way]:
+    def compare(first: str, second: str) -> int:
+        def key(encoded: str) -> tuple[tuple[object, ...], ...]:
             return tuple(
                 (_id_key(identifier), start, end, reverse) for identifier, start, end, reverse in json.loads(encoded)
             )
@@ -351,16 +363,19 @@ def iter_chains(store):
         FROM chains ORDER BY kind,number,text,trace COLLATE source_order""")
     for base, blob, encoded, total, index in rows:
         identifier = json.loads(base)
-        parts = json.loads(encoded)
+        parts: list[SourcePart] = json.loads(encoded)
+        properties = source_properties(parts)
         yield {
             'id': f'{identifier}_j{index - 1}' if total > 1 else identifier,
             'nodes': unpack_nodes(blob),
             'source_parts': parts,
-            **source_properties(parts),
+            'name': properties['name'],
+            'highway': properties['highway'],
+            'pavement': properties['pavement'],
         }
 
 
-def chain_ways_on_disk(ways, directory, *, batch_size=4096):
+def chain_ways_on_disk(ways: Iterable[Way], directory: str | Path, *, batch_size: int = 4096) -> list[Way]:
     with GraphStore(Path(directory) / 'graph.sqlite', batch_size=batch_size, min_free_disk_gib=0) as store:
         build_chains(store, ways)
         return list(iter_chains(store))

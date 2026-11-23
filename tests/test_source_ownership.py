@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.test_osm_extract import TIMESTAMP, write_pbf
-from vertfinder_pipeline import source_ownership
+from vertfinder_pipeline import regional_build, source_ownership
 
 
 class OwnershipTest(unittest.TestCase):
@@ -85,7 +85,7 @@ class OwnershipTest(unittest.TestCase):
         self.assertEqual(self.first.read_bytes(), before)
 
     def test_source_edit_during_audit_is_rejected(self):
-        original = source_ownership.hash_file
+        original = regional_build.hash_file
         changed = False
 
         def mutate(path):

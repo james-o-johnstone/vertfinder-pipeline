@@ -7,11 +7,14 @@ import shutil
 import sqlite3
 import sys
 import time
+from collections.abc import Callable, Mapping
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 from . import elevation_sources as elevation
 from . import regional_build as rb
+from .models import JsonObject
 
 GRAPH_SOURCES = ('process.py', 'way_chaining.py', 'disk_graph.py', 'disk_chaining.py')
 GRAPH_OPTIONS = (
@@ -27,14 +30,14 @@ GRAPH_OPTIONS = (
 )
 
 
-def graph_source_hashes():
+def graph_source_hashes() -> dict[str, str]:
     return {name: rb.hash_file(rb.PACKAGE / name) for name in GRAPH_SOURCES}
 
 
-def sampling_signature():
+def sampling_signature() -> dict[str, str]:
     from . import viewfinder
 
-    functions = {
+    functions: dict[str, Callable[..., Any]] = {
         '_tile_path': elevation._tile_path,
         '_sample_copernicus': elevation._sample_copernicus,
         'band_for': elevation._TileStore.band_for,
@@ -58,12 +61,12 @@ def sampling_signature():
     }
 
 
-def _sampling_provenance(report):
+def _sampling_provenance(report: JsonObject) -> None:
     if report.get('sampling_signature') != sampling_signature():
         raise ValueError('Checkpoint original sampling implementation changed')
 
 
-def _compatible_report(report, region, expected_options=None):
+def _compatible_report(report: JsonObject, region: JsonObject, expected_options: JsonObject | None = None) -> None:
     if report.get('status') != 'failed' or report.get('stage') != 'elevations':
         raise ValueError('Checkpoint must come from a stopped elevation-stage attempt')
     completed = {**report.get('resumed_timings_seconds', {}), **report.get('timings_seconds', {})}
@@ -89,7 +92,7 @@ def _compatible_report(report, region, expected_options=None):
             raise ValueError(f'Invalid checkpoint count: {field}')
 
 
-def _graph_counts(graph):
+def _graph_counts(graph: Path) -> tuple[int, int, int]:
     with closing(sqlite3.connect(f'{graph.as_uri()}?mode=ro', uri=True)) as db:
         db.execute('PRAGMA cache_size=-32768')
         nodes, heights = db.execute('SELECT count(*),count(elevation) FROM nodes').fetchone()
@@ -97,9 +100,11 @@ def _graph_counts(graph):
     return nodes, heights, chains
 
 
-def capture_checkpoint(attempt, output, source_hashes=None):
-    attempt, output = Path(attempt).resolve(), Path(output).resolve()
-    report = rb.read_json(attempt / 'report.json')
+def capture_checkpoint(
+    attempt_dir: str | Path, output_path: str | Path, source_hashes: Mapping[str, str] | None = None
+) -> JsonObject:
+    attempt, output = Path(attempt_dir).resolve(), Path(output_path).resolve()
+    report: JsonObject = rb.read_json(attempt / 'report.json')
     request = rb.read_json(attempt / 'worker-input.json')
     _compatible_report(report, request['region'])
     hashes = source_hashes if source_hashes is not None else report.get('graph_source_hashes', {})
@@ -112,7 +117,7 @@ def capture_checkpoint(attempt, output, source_hashes=None):
     nodes, heights, chains = _graph_counts(graph)
     if nodes != report['unique_nodes'] or chains != report['joined_ways']:
         raise ValueError('Checkpoint graph counts disagree with completed stages')
-    record = {
+    record: JsonObject = {
         'version': 1,
         'status': 'ready',
         'attempt': str(attempt),
@@ -131,9 +136,11 @@ def capture_checkpoint(attempt, output, source_hashes=None):
     return record
 
 
-def validate_checkpoint(path, region, *, options=None):
-    path = Path(path).resolve()
-    record = rb.read_json(path)
+def validate_checkpoint(
+    checkpoint: str | Path, region: JsonObject, *, options: JsonObject | None = None
+) -> tuple[JsonObject, JsonObject]:
+    path = Path(checkpoint).resolve()
+    record: object = rb.read_json(path)
     required = {
         'version',
         'status',
@@ -176,7 +183,7 @@ def validate_checkpoint(path, region, *, options=None):
     return record, report
 
 
-def _copy_graph(source, destination, min_free_disk_gib):
+def _copy_graph(source: Path, destination: Path, min_free_disk_gib: float) -> str:
     if sys.platform == 'darwin':
         library = ctypes.CDLL(None, use_errno=True)
         clone = library.clonefile
@@ -193,10 +200,17 @@ def _copy_graph(source, destination, min_free_disk_gib):
     return 'copy'
 
 
-def restore_checkpoint(path, region, destination, *, min_free_disk_gib=30, options=None):
+def restore_checkpoint(
+    path: str | Path,
+    region: JsonObject,
+    destination_path: str | Path,
+    *,
+    min_free_disk_gib: float = 30,
+    options: JsonObject | None = None,
+) -> JsonObject:
     record, report = validate_checkpoint(path, region, options=options)
     source = Path(record['attempt']) / 'graph.sqlite'
-    destination = Path(destination)
+    destination = Path(destination_path)
     if destination.exists() or destination.is_symlink() or destination.resolve() == source.resolve():
         raise ValueError('Resume destination must be a new independent graph file')
     print(f'    resume: cloning preserved graph from {source}', flush=True)

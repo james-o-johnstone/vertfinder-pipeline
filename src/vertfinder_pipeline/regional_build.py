@@ -12,9 +12,14 @@ import subprocess
 import sys
 import time
 import uuid
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from types import FrameType
+from typing import Any, cast
+
+from .models import JsonObject
 
 PACKAGE = Path(__file__).resolve().parent
 ROOT = PACKAGE.parents[1]
@@ -22,7 +27,7 @@ SOURCE_FILES = [
     *sorted(path for path in PACKAGE.iterdir() if path.suffix in ('.py', '.json', '.mjs')),
     ROOT / 'package-lock.json',
 ]
-BUILD_OPTIONS = {
+BUILD_OPTIONS: JsonObject = {
     'min_dist_m': 200,
     'min_avg_grad': 5,
     'min_prominence_m': 5,
@@ -41,7 +46,7 @@ BUILD_OPTIONS = {
 }
 
 
-def build_options(source='viewfinder'):
+def build_options(source: str = 'viewfinder') -> JsonObject:
     if source not in ('viewfinder', 'copernicus'):
         raise ValueError('Regional source must be viewfinder or copernicus')
     return {
@@ -51,20 +56,20 @@ def build_options(source='viewfinder'):
     }
 
 
-def cli_command(*arguments):
+def cli_command(*arguments: str) -> list[str]:
     return [sys.executable, '-m', 'vertfinder_pipeline', *arguments]
 
 
-def read_json(path):
-    def unique_object(pairs):
-        result = {}
+def read_json(path: str | Path) -> Any:
+    def unique_object(pairs: list[tuple[str, Any]]) -> JsonObject:
+        result: JsonObject = {}
         for key, value in pairs:
             if key in result:
                 raise ValueError(f'Duplicate JSON key: {key}')
             result[key] = value
         return result
 
-    def invalid_constant(value):
+    def invalid_constant(value: str) -> None:
         raise ValueError(f'Nonfinite JSON value: {value}')
 
     try:
@@ -73,26 +78,26 @@ def read_json(path):
         raise ValueError(f'Cannot read JSON {path}: {error}') from error
 
 
-def _fields(value, required, optional, label):
+def _fields(value: object, required: set[str], optional: set[str], label: str) -> None:
     if not isinstance(value, dict) or not required <= value.keys() or value.keys() - required - optional:
         raise ValueError(f'Invalid fields in {label}; required: {sorted(required)}, optional: {sorted(optional)}')
 
 
-def _text(value, label):
+def _text(value: object, label: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f'{label} must be a nonempty string')
     return value
 
 
-def _path(value, parent):
+def _path(value: object, parent: Path) -> Path:
     return (parent / _text(value, 'path')).resolve()
 
 
-def _finite(value):
-    return type(value) in (float, int) and math.isfinite(value)
+def _finite(value: object) -> bool:
+    return type(value) in (float, int) and math.isfinite(cast(float, value))
 
 
-def validate_coverage(value):
+def validate_coverage(value: object) -> None:
     if not isinstance(value, dict):
         raise ValueError('Coverage must be GeoJSON Polygon/MultiPolygon')
     kind = value.get('type')
@@ -130,9 +135,9 @@ def validate_coverage(value):
                     raise ValueError('Coverage coordinate must be finite WGS84')
 
 
-def load_manifest(path):
-    path = Path(path).resolve()
-    config = read_json(path)
+def load_manifest(manifest: str | Path) -> JsonObject:
+    path = Path(manifest).resolve()
+    config: JsonObject = read_json(path)
     _fields(
         config,
         {'version', 'output_root', 'elevation_cache', 'regions'},
@@ -163,7 +168,7 @@ def load_manifest(path):
     config.update(output_root=str(output), elevation_cache=str(cache))
     if not isinstance(config['regions'], list) or not config['regions']:
         raise ValueError('Manifest regions must be a nonempty list')
-    seen = set()
+    seen: set[str] = set()
     for region in config['regions']:
         _fields(region, {'id', 'osm_file', 'provider', 'extract', 'snapshot'}, {'coverage', 'resume_from'}, 'region')
         identifier = _text(region['id'], 'region id')
@@ -186,7 +191,7 @@ def load_manifest(path):
     return config
 
 
-def hash_file(path):
+def hash_file(path: str | Path) -> str:
     digest = hashlib.sha256()
     with Path(path).open('rb') as source:
         for chunk in iter(lambda: source.read(1024 * 1024), b''):
@@ -194,7 +199,7 @@ def hash_file(path):
     return digest.hexdigest()
 
 
-def fingerprint_region(config, region, tool_versions):
+def fingerprint_region(config: JsonObject, region: JsonObject, tool_versions: JsonObject) -> str:
     record = {
         'config': {key: value for key, value in config.items() if key != 'regions'},
         'region': region,
@@ -215,8 +220,8 @@ def fingerprint_region(config, region, tool_versions):
     ).hexdigest()
 
 
-def atomic_json(path, value):
-    path = Path(path)
+def atomic_json(target: str | Path, value: object) -> None:
+    path = Path(target)
     temporary = path.with_name(f'.{path.name}.{uuid.uuid4().hex}.partial')
     try:
         with temporary.open('x') as out:
@@ -229,7 +234,7 @@ def atomic_json(path, value):
         temporary.unlink(missing_ok=True)
 
 
-def tool_versions():
+def tool_versions() -> JsonObject:
     versions = {'python': sys.version, 'python_executable': sys.executable}
     for name in ('osmium', 'numpy', 'rasterio', 'requests', 'tqdm'):
         versions[name] = importlib.metadata.version(name)
@@ -246,7 +251,7 @@ def tool_versions():
     return versions
 
 
-def pipeline_signature(versions=None):
+def pipeline_signature(versions: Mapping[str, Any] | None = None) -> str:
     versions = versions if versions is not None else tool_versions()
     record = {
         'options': BUILD_OPTIONS,
@@ -258,7 +263,7 @@ def pipeline_signature(versions=None):
     return hashlib.sha256(json.dumps(record, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
-def _check_disk(config, path):
+def _check_disk(config: Mapping[str, Any], path: str | Path) -> None:
     free = shutil.disk_usage(path).free
     required = config['min_free_disk_gib'] * 1024**3
     if free < required:
@@ -267,8 +272,8 @@ def _check_disk(config, path):
         )
 
 
-def _safe_directory(path, root):
-    path, root = Path(path), Path(root)
+def _safe_directory(directory: str | Path, output_root: str | Path) -> Path:
+    path, root = Path(directory), Path(output_root)
     if not path.is_relative_to(root):
         raise ValueError(f'Directory escapes output root: {path}')
     current = root
@@ -281,8 +286,8 @@ def _safe_directory(path, root):
 
 
 @contextmanager
-def _interrupt_handlers():
-    def interrupt(signum, frame):
+def _interrupt_handlers() -> Iterator[None]:
+    def interrupt(signum: int, frame: FrameType | None) -> None:
         raise KeyboardInterrupt(f'Interrupted by signal {signum}')
 
     previous = {number: signal.signal(number, interrupt) for number in (signal.SIGTERM, signal.SIGINT)}
@@ -293,7 +298,15 @@ def _interrupt_handlers():
             signal.signal(number, handler)
 
 
-def _run_child(command, attempt, lock_fd, *, min_free_disk_gib=0, max_rss_gib=6, observations=None):
+def _run_child(
+    command: list[str],
+    attempt: Path,
+    lock_fd: int,
+    *,
+    min_free_disk_gib: float = 0,
+    max_rss_gib: float = 6,
+    observations: dict[str, Any] | None = None,
+) -> tuple[int, int]:
     from .build_resources import run_budgeted_child
 
     result = run_budgeted_child(
@@ -305,12 +318,12 @@ def _run_child(command, attempt, lock_fd, *, min_free_disk_gib=0, max_rss_gib=6,
         max_rss_gib=max_rss_gib,
         observations=observations,
     )
-    return result['exit_code'], result['peak_rss_bytes']
+    return int(result['exit_code']), int(result['peak_rss_bytes'])
 
 
-def _worker_report(attempt):
+def _worker_report(attempt: str | Path) -> JsonObject:
     try:
-        report = read_json(Path(attempt) / 'report.json')
+        report: object = read_json(Path(attempt) / 'report.json')
         if not isinstance(report, dict):
             raise ValueError(f'Expected worker report object, got {type(report).__name__}')
         tools_peak = report.get('tools_peak_rss_bytes', 0)
@@ -321,7 +334,7 @@ def _worker_report(attempt):
         return {'stage': 'starting', 'worker_report_error': str(error)}
 
 
-def _cleanup_scratch(attempt, database):
+def _cleanup_scratch(attempt: Path, database: str) -> None:
     for suffix in ('', '-journal', '-wal', '-shm'):
         (attempt / (database + suffix)).unlink(missing_ok=True)
     temporary = attempt / 'tile-tmp'
@@ -329,7 +342,7 @@ def _cleanup_scratch(attempt, database):
         shutil.rmtree(temporary)
 
 
-def _finalize_scratch(attempt, database, report):
+def _finalize_scratch(attempt: Path, database: str, report: JsonObject) -> None:
     try:
         _cleanup_scratch(attempt, database)
         report['scratch_cleaned'] = True
@@ -339,7 +352,7 @@ def _finalize_scratch(attempt, database, report):
     atomic_json(attempt / 'report.json', report)
 
 
-def run_worker(config, region, attempt):
+def run_worker(config: JsonObject, region: JsonObject, attempt_dir: str | Path) -> JsonObject:
     from . import process
     from .disk_chaining import build_chains
     from .disk_graph import GraphStore, extract_graph
@@ -347,10 +360,10 @@ def run_worker(config, region, attempt):
     from .regional_artifacts import hash_artifacts, validate_attempt
     from .regional_resume import graph_source_hashes, restore_checkpoint, sampling_signature
 
-    attempt = Path(attempt)
+    attempt = Path(attempt_dir)
     started = time.monotonic()
     versions = tool_versions()
-    report = {
+    report: JsonObject = {
         'status': 'running',
         'stage': 'starting',
         'region': region,
@@ -376,14 +389,14 @@ def run_worker(config, region, attempt):
     if region.get('resume_from'):
         report['inputs']['resume'] = {'path': region['resume_from'], 'sha256': hash_file(region['resume_from'])}
 
-    def save():
+    def save() -> None:
         report['elapsed_seconds'] = round(time.monotonic() - started, 3)
         factor = 1 if sys.platform == 'darwin' else 1024
         report['worker_peak_rss_bytes'] = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * factor)
         report['tools_peak_rss_bytes'] = int(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss * factor)
         atomic_json(attempt / 'report.json', report)
 
-    def stage(name, operation):
+    def stage[T](name: str, operation: Callable[[], T]) -> T:
         report['stage'] = name
         print(f'{region["id"]}: {name}', flush=True)
         save()
@@ -474,7 +487,7 @@ def run_worker(config, region, attempt):
         raise
 
 
-def _reusable(region_dir, fingerprint):
+def _reusable(region_dir: Path, fingerprint: str) -> Path | None:
     from .regional_artifacts import validate_attempt
 
     pointer_path = region_dir / 'completed.json'
@@ -502,7 +515,7 @@ def _reusable(region_dir, fingerprint):
         return None
 
 
-def _terrain_inputs_match(attempt, cache_dir):
+def _terrain_inputs_match(attempt: Path, cache_dir: str | Path) -> bool:
     try:
         report = read_json(attempt / 'report.json')
         for tile in report.get('elevation_inputs', []):
@@ -517,7 +530,7 @@ def _terrain_inputs_match(attempt, cache_dir):
         return False
 
 
-def run_manifest(path):
+def run_manifest(path: str | Path) -> JsonObject:
     from .regional_artifacts import validate_attempt
 
     config = load_manifest(path)
@@ -532,7 +545,7 @@ def run_manifest(path):
         except BlockingIOError as error:
             raise RuntimeError(f'Another regional runner is active at {output}') from error
         versions = tool_versions()
-        result = {'output_root': str(output), 'regions': []}
+        result: JsonObject = {'output_root': str(output), 'regions': []}
         for region in config['regions']:
             identifier = region['id']
             region_dir = _safe_directory(output / identifier, output)
@@ -552,8 +565,8 @@ def run_manifest(path):
             atomic_json(request, {'config': config, 'region': region, 'attempt': str(attempt)})
             command = cli_command('build-regions', '--worker', str(request))
             print(f'{identifier}: building {attempt}', flush=True)
-            report = None
-            observations = {}
+            report: JsonObject | None = None
+            observations: dict[str, Any] = {}
             try:
                 code, rss = _run_child(
                     command,

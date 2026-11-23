@@ -4,7 +4,7 @@ from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
 
-from tests.test_process import write_osm
+from tests.osm_fixtures import write_osm
 from vertfinder_pipeline import process
 
 

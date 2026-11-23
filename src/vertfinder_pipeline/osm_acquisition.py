@@ -4,15 +4,17 @@ import re
 import shutil
 import time
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 import osmium
 import requests
 
+from .models import JsonObject
 from .regional_build import _fields, _finite, atomic_json, read_json
 
 
-def osm_timestamp(path):
+def osm_timestamp(path: str | Path) -> str:
     with osmium.io.Reader(
         osmium.io.File(str(path), 'pbf'), osmium.osm.NOTHING, thread_pool=osmium.io.ThreadPool(2)
     ) as reader:
@@ -25,7 +27,7 @@ def osm_timestamp(path):
     return timestamp
 
 
-def _source(source):
+def _source(source: Any) -> None:
     _fields(source, {'id', 'url', 'bytes', 'md5'}, set(), 'acquisition source')
     if not isinstance(source['id'], str) or not re.fullmatch(r'[a-z0-9][a-z0-9_-]*', source['id']):
         raise ValueError('Invalid source id')
@@ -46,12 +48,12 @@ def _source(source):
         raise ValueError('An immutable dated HTTPS PBF URL is required')
 
 
-def _disk(path, remaining, reserve):
+def _disk(path: Path, remaining: int, reserve: float) -> None:
     if shutil.disk_usage(path).free < remaining + reserve * 1024**3:
         raise ValueError('Insufficient free disk for download and reserve')
 
 
-def _verify(path, source, expected_timestamp):
+def _verify(path: Path, source: JsonObject, expected_timestamp: str) -> JsonObject:
     if path.stat().st_size != source['bytes']:
         raise ValueError('Input length differs from pinned bytes')
     md5, sha256 = hashlib.md5(), hashlib.sha256()
@@ -67,7 +69,13 @@ def _verify(path, source, expected_timestamp):
     return {'md5': md5.hexdigest(), 'sha256': sha256.hexdigest(), 'osm_timestamp': timestamp}
 
 
-def acquire_source(source, output_root, expected_timestamp, min_free_disk_gib=30, session=None):
+def acquire_source(
+    source: JsonObject,
+    output_root: str | Path,
+    expected_timestamp: object,
+    min_free_disk_gib: float = 30,
+    session: requests.Session | None = None,
+) -> JsonObject:
     _source(source)
     if not isinstance(expected_timestamp, str) or not re.fullmatch(
         r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', expected_timestamp
@@ -159,7 +167,7 @@ def acquire_source(source, output_root, expected_timestamp, min_free_disk_gib=30
         return {**report, 'status': 'reused' if reused else 'completed'}
 
 
-def acquire_manifest(path):
+def acquire_manifest(path: str | Path) -> list[JsonObject]:
     path = Path(path).resolve()
     config = read_json(path)
     _fields(
@@ -180,7 +188,7 @@ def acquire_manifest(path):
     output = (path.parent / config['output_root']).resolve()
     if path.is_relative_to(output):
         raise ValueError('Acquisition manifest must be outside output root')
-    reports = []
+    reports: list[JsonObject] = []
     for source in sources:
         print(f'acquire: {source["id"]} ({source["bytes"]:,} bytes)', flush=True)
         report = acquire_source(source, output, config['expected_timestamp'], config.get('min_free_disk_gib', 30))

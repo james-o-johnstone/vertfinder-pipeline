@@ -10,15 +10,18 @@ import subprocess
 import sys
 import time
 import uuid
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 from . import process
 from . import regional_build as rb
+from .models import JsonObject, StoredSegment
 from .regional_artifacts import _database, hash_artifacts, validate_attempt, validate_database
 
 
-def _edges(geometry):
+def _edges(geometry: Iterable[StoredSegment]) -> Iterator[str]:
     for segment in geometry:
         for start, end in itertools.pairwise(segment['coords']):
             if start != end:
@@ -26,10 +29,10 @@ def _edges(geometry):
                 yield json.dumps(sorted(endpoints), separators=(',', ':'))
 
 
-def merge_databases(inputs, output, staging):
+def merge_databases(inputs: Sequence[JsonObject], output_path: str | Path, staging_path: str | Path) -> JsonObject:
     from .dataset_metadata import merge_metadata, read_metadata, write_metadata
 
-    output, staging = Path(output), Path(staging)
+    output, staging = Path(output_path), Path(staging_path)
     process._validate_output_paths([item['database'] for item in inputs], [output, staging])
     for item in inputs:
         validate_database(item['database'])
@@ -40,7 +43,7 @@ def merge_databases(inputs, output, staging):
             CREATE TABLE members (way_id TEXT, region TEXT, PRIMARY KEY(way_id,region));
             CREATE TABLE edges (edge TEXT, way_id TEXT, region TEXT, PRIMARY KEY(edge,way_id,region));
         """)
-        counts = {}
+        counts: dict[str, int] = {}
         for item in sorted(inputs, key=lambda value: value['id']):
             region = item['id']
             counts[region] = 0
@@ -109,9 +112,9 @@ def merge_databases(inputs, output, staging):
         }
 
 
-def load_assembly_manifest(path):
-    path = Path(path).resolve()
-    config = rb.read_json(path)
+def load_assembly_manifest(manifest: str | Path) -> JsonObject:
+    path = Path(manifest).resolve()
+    config: JsonObject = rb.read_json(path)
     rb._fields(config, {'version', 'output_root', 'regions'}, {'min_free_disk_gib', 'max_rss_gib'}, 'assembly manifest')
     if type(config['version']) is not int or config['version'] != 1:
         raise ValueError('Assembly manifest version must be 1')
@@ -134,7 +137,7 @@ def load_assembly_manifest(path):
     regions = config['regions']
     if not isinstance(regions, list) or not regions:
         raise ValueError('Assembly requires a nonempty region list')
-    seen = set()
+    seen: set[str] = set()
     signature = rb.pipeline_signature()
     for region in regions:
         rb._fields(region, {'id', 'report'}, set(), 'assembly region')
@@ -163,7 +166,7 @@ def load_assembly_manifest(path):
     return config
 
 
-def _fingerprint(config, versions):
+def _fingerprint(config: JsonObject, versions: JsonObject) -> str:
     content = {
         'config': config,
         'versions': versions,
@@ -173,8 +176,8 @@ def _fingerprint(config, versions):
     return hashlib.sha256(json.dumps(content, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
-def run_assembly_worker(config, attempt):
-    attempt = Path(attempt)
+def run_assembly_worker(config: JsonObject, attempt_dir: str | Path) -> JsonObject:
+    attempt = Path(attempt_dir)
     started = time.monotonic()
     versions = rb.tool_versions()
     sources = [
@@ -194,7 +197,7 @@ def run_assembly_worker(config, attempt):
         if len(elevation_sources) == 1
         else {**rb.BUILD_OPTIONS, 'elevation_source': 'mixed', 'distribution': 'mixed regional elevation sources'}
     )
-    report = {
+    report: JsonObject = {
         'status': 'running',
         'stage': 'starting',
         'build_kind': 'combined',
@@ -208,7 +211,7 @@ def run_assembly_worker(config, attempt):
         'production_ready': False,
     }
 
-    def save():
+    def save() -> None:
         factor = 1 if sys.platform == 'darwin' else 1024
         report.update(
             elapsed_seconds=round(time.monotonic() - started, 3),
@@ -217,7 +220,7 @@ def run_assembly_worker(config, attempt):
         )
         rb.atomic_json(attempt / 'report.json', report)
 
-    def stage(name, operation):
+    def stage[T](name: str, operation: Callable[[], T]) -> T:
         report['stage'] = name
         save()
         rb._check_disk(config, attempt)
@@ -270,7 +273,7 @@ def run_assembly_worker(config, attempt):
         raise
 
 
-def run_assembly(path):
+def run_assembly(path: str | Path) -> JsonObject:
     config = load_assembly_manifest(path)
     output = Path(config['output_root'])
     output.mkdir(parents=True, exist_ok=True)
@@ -296,8 +299,8 @@ def run_assembly(path):
         attempt.mkdir()
         request = attempt / 'worker-input.json'
         rb.atomic_json(request, {'config': config, 'attempt': str(attempt)})
-        report = None
-        observations = {}
+        report: JsonObject | None = None
+        observations: dict[str, Any] = {}
         try:
             code, rss = rb._run_child(
                 rb.cli_command('assemble-regions', '--worker', str(request)),

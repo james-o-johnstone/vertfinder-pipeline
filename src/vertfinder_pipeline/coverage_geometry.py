@@ -1,12 +1,17 @@
 import json
+from typing import Any, Self
 
 from shapely.geometry import mapping, shape
+from shapely.geometry.base import BaseGeometry
 
+from .models import JsonObject
 from .regional_build import _finite, validate_coverage
 
 
 class Geometry:
-    def __init__(self, value):
+    _geometry: BaseGeometry | None
+
+    def __init__(self, value: JsonObject) -> None:
         if value.get('type') == 'Feature':
             value = value['geometry']
         if value.get('type') in ('Polygon', 'MultiPolygon'):
@@ -16,48 +21,55 @@ class Geometry:
             raise ValueError('Invalid geometry')
 
     @classmethod
-    def _result(cls, geometry):
+    def _result(cls, geometry: BaseGeometry) -> Self:
         result = cls.__new__(cls)
         result._geometry = geometry
         return result
 
-    def close(self):
+    def close(self) -> None:
         self._geometry = None
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, *args):
+    def __exit__(self, *args: object) -> None:
         self.close()
 
-    def json(self):
-        return json.loads(json.dumps(mapping(self._geometry), allow_nan=False))
+    @property
+    def geometry(self) -> BaseGeometry:
+        if self._geometry is None:
+            raise ValueError('Geometry is closed')
+        return self._geometry
 
-    def is_empty(self):
-        return self._geometry.is_empty
+    def json(self) -> JsonObject:
+        value: JsonObject = json.loads(json.dumps(mapping(self.geometry), allow_nan=False))
+        return value
 
-    def intersects(self, other):
-        return self._geometry.intersects(other._geometry)
+    def is_empty(self) -> bool:
+        return bool(self.geometry.is_empty)
 
-    def intersection(self, other):
-        return self._result(self._geometry.intersection(other._geometry))
+    def intersects(self, other: 'Geometry') -> bool:
+        return bool(self.geometry.intersects(other.geometry))
 
-    def union(self, other):
-        return self._result(self._geometry.union(other._geometry))
+    def intersection(self, other: 'Geometry') -> Self:
+        return self._result(self.geometry.intersection(other.geometry))
 
-    def difference(self, other):
-        return self._result(self._geometry.difference(other._geometry))
+    def union(self, other: 'Geometry') -> Self:
+        return self._result(self.geometry.union(other.geometry))
 
-    def buffer(self, distance):
+    def difference(self, other: 'Geometry') -> Self:
+        return self._result(self.geometry.difference(other.geometry))
+
+    def buffer(self, distance: float) -> Self:
         if not _finite(distance) or distance < 0:
             raise ValueError('Context distance must be finite and nonnegative')
-        return self._result(self._geometry.buffer(distance, quad_segs=8))
+        return self._result(self.geometry.buffer(distance, quad_segs=8))
 
 
-def parse_poly(text):
+def parse_poly(text: str) -> JsonObject:
     lines = iter(text.splitlines())
     next(lines, None)
-    sections = []
+    sections: list[tuple[bool, JsonObject]] = []
     ended = False
     for name in lines:
         name = name.strip()
@@ -66,7 +78,7 @@ def parse_poly(text):
         if name == 'END':
             ended = True
             break
-        ring = []
+        ring: list[list[float]] = []
         for line in lines:
             if line.strip() == 'END':
                 break
@@ -76,7 +88,7 @@ def parse_poly(text):
             ring.append(values)
         else:
             raise ValueError('Unterminated provider polygon ring')
-        value = {'type': 'Polygon', 'coordinates': [ring]}
+        value: dict[str, Any] = {'type': 'Polygon', 'coordinates': [ring]}
         validate_coverage(value)
         sections.append((name.startswith('!'), value))
     if not ended or not any(not excluded for excluded, _ in sections) or any(line.strip() for line in lines):

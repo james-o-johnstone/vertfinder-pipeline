@@ -9,6 +9,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 from vertfinder_pipeline import build_resources
@@ -84,7 +85,7 @@ class ResourceMonitorTest(unittest.TestCase):
 
     def test_interrupt_reaps_owned_worker_and_records_observations(self):
         marker = self.root / 'pid'
-        observed = {}
+        observed: dict[str, Any] = {}
         body = (
             'import os,signal,time\n'
             f'open({str(marker)!r},"w").write(str(os.getpid()))\n'

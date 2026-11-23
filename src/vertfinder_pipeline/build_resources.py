@@ -5,14 +5,16 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 
-def free_disk_bytes(path):
+def free_disk_bytes(path: str | Path) -> int:
     return shutil.disk_usage(path).free
 
 
-def group_rss_bytes(pgid):
+def group_rss_bytes(pgid: int) -> int:
     output = subprocess.check_output(['ps', '-axo', 'pgid=,rss='], text=True, timeout=5)
     total = 0
     for line in output.splitlines():
@@ -22,7 +24,7 @@ def group_rss_bytes(pgid):
     return total
 
 
-def _signal_group(pid, number):
+def _signal_group(pid: int, number: int) -> None:
     try:
         os.killpg(pid, number)
     except ProcessLookupError:
@@ -37,17 +39,17 @@ def _signal_group(pid, number):
 
 
 def run_budgeted_child(
-    command,
-    cwd,
-    log_path,
-    lock_fd,
+    command: Sequence[str],
+    cwd: str | Path,
+    log_path: str | Path,
+    lock_fd: int,
     *,
-    min_free_disk_gib=30,
-    max_rss_gib=6,
-    sample_interval=1,
-    grace_seconds=5,
-    observations=None,
-):
+    min_free_disk_gib: float = 30,
+    max_rss_gib: float = 6,
+    sample_interval: float = 1,
+    grace_seconds: float = 5,
+    observations: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     for value, positive in (
         (min_free_disk_gib, False),
         (max_rss_gib, True),
@@ -69,28 +71,27 @@ def run_budgeted_child(
     if result['min_free_disk_bytes'] < minimum_free:
         result['stop_reason'] = 'disk_reserve'
         return result
-    child = None
+    child: subprocess.Popen[bytes] | None = None
     reaped = False
-    usage = None
-    status = None
+    usage: Any = None
 
-    def collect(block=False):
-        nonlocal reaped, usage, status
+    def collect(process: subprocess.Popen[bytes], block: bool = False) -> bool:
+        nonlocal reaped, usage
         if reaped:
             return True
-        pid, child_status, child_usage = os.wait4(child.pid, 0 if block else os.WNOHANG)
+        pid, status, child_usage = os.wait4(process.pid, 0 if block else os.WNOHANG)
         if pid:
-            reaped, status, usage = True, child_status, child_usage
-            child.returncode = os.waitstatus_to_exitcode(status)
+            reaped, usage = True, child_usage
+            process.returncode = os.waitstatus_to_exitcode(status)
         return reaped
 
-    def terminate():
-        _signal_group(child.pid, signal.SIGTERM)
+    def terminate(process: subprocess.Popen[bytes]) -> None:
+        _signal_group(process.pid, signal.SIGTERM)
         deadline = time.monotonic() + grace_seconds
-        while not collect() and time.monotonic() < deadline:
+        while not collect(process) and time.monotonic() < deadline:
             time.sleep(0.02)
-        _signal_group(child.pid, signal.SIGKILL)
-        collect(block=True)
+        _signal_group(process.pid, signal.SIGKILL)
+        collect(process, block=True)
 
     try:
         with log_path.open('x') as log:
@@ -98,7 +99,7 @@ def run_budgeted_child(
                 command, cwd=cwd, stdout=log, stderr=subprocess.STDOUT, pass_fds=(lock_fd,), start_new_session=True
             )
             result['worker_pid'] = child.pid
-            while not collect():
+            while not collect(child):
                 rss = group_rss_bytes(child.pid)
                 result['sampled_peak_rss_bytes'] = max(result['sampled_peak_rss_bytes'], rss)
                 free = free_disk_bytes(cwd)
@@ -108,18 +109,18 @@ def run_budgeted_child(
                 elif free < minimum_free:
                     result['stop_reason'] = 'disk_reserve'
                 if result['stop_reason']:
-                    terminate()
+                    terminate(child)
                     break
                 time.sleep(sample_interval)
     except BaseException as error:
         result['stop_reason'] = 'interrupted' if isinstance(error, (KeyboardInterrupt, SystemExit)) else 'monitor_error'
         if child is not None:
-            terminate()
+            terminate(child)
         raise
     finally:
         if child is not None:
             _signal_group(child.pid, signal.SIGKILL)
-            collect(block=True)
+            collect(child, block=True)
             result['exit_code'] = child.returncode
         own_peak = int(usage.ru_maxrss * (1 if sys.platform == 'darwin' else 1024)) if usage else 0
         result['peak_rss_bytes'] = max(own_peak, result['sampled_peak_rss_bytes'])

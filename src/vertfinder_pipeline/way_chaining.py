@@ -2,9 +2,18 @@ import array
 import itertools
 import operator
 from collections import Counter, defaultdict
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
+import numpy.typing as npt
+
+from .models import IntArray, SourcePart, Tags, Way, WayId, WayProperties
+
+type UInt32Array = npt.NDArray[np.uint32]
+type NodeArray = npt.NDArray[np.integer[Any]]
+type Chain = tuple[array.array[int], list[SourcePart]]
 
 TRAIL_HIGHWAYS = {'footway', 'path', 'track', 'bridleway', 'cycleway', 'steps'}
 PEDESTRIAN_RESTRICTIONS = ('oneway:foot', 'foot:forward', 'foot:backward', 'foot:conditional', 'access:conditional')
@@ -14,24 +23,24 @@ UINT32_MAX = (1 << 32) - 1
 
 @dataclass(slots=True)
 class _Section:
-    way_id: object
+    way_id: WayId
     source_start: int
     source_end: int
-    nodes: np.ndarray
-    tags: dict
+    nodes: NodeArray
+    tags: Tags
     pavement: bool
     overlapping: bool = False
 
 
-def _id_key(way_id):
+def _id_key(way_id: object) -> tuple[int, Any]:
     return (0, int(way_id)) if isinstance(way_id, (int, np.integer)) else (1, str(way_id))
 
 
-def _section_key(section):
+def _section_key(section: _Section) -> tuple[tuple[int, Any], int, int]:
     return (_id_key(section.way_id), section.source_start, section.source_end)
 
 
-def source_properties(parts):
+def source_properties(parts: Sequence[SourcePart]) -> WayProperties:
     named = [part for part in parts if part['tags'].get('name')]
     representative = min(named or parts, key=lambda part: (_id_key(part['way_id']), part['source_start']))
     return {
@@ -41,10 +50,10 @@ def source_properties(parts):
     }
 
 
-def slice_source_parts(parts, lo, hi):
+def slice_source_parts(parts: Iterable[SourcePart], lo: int, hi: int) -> list[SourcePart]:
     if lo < 0 or hi < lo:
         raise ValueError('Invalid source slice')
-    result = []
+    result: list[SourcePart] = []
     for part in parts:
         start, end = max(lo, part['start']), min(hi, part['end'])
         if start >= end:
@@ -61,8 +70,8 @@ def slice_source_parts(parts, lo, hi):
     return result
 
 
-def _source_sections(ways):
-    grouped = defaultdict(list)
+def _source_sections(ways: Iterable[Way]) -> list[_Section]:
+    grouped: defaultdict[WayId, list[_Section]] = defaultdict(list)
     for way in ways:
         nodes = np.asarray(way['nodes'])
         if nodes.ndim != 1 or nodes.dtype.kind not in 'iu':
@@ -115,12 +124,12 @@ def _source_sections(ways):
                     part.get('pavement', way.get('pavement', False)),
                 )
             )
-    result = []
+    result: list[_Section] = []
     for way_id in sorted(grouped, key=_id_key):
-        covered = []
+        covered: list[_Section] = []
         for section in sorted(grouped[way_id], key=lambda item: (item.source_start, -item.source_end)):
             cursor = section.source_start
-            additions = []
+            additions: list[_Section] = []
             for previous in covered:
                 low = max(previous.source_start, section.source_start)
                 high = min(previous.source_end, section.source_end)
@@ -145,7 +154,7 @@ def _source_sections(ways):
     return result
 
 
-def _source_slice(section, start, end):
+def _source_slice(section: _Section, start: int, end: int) -> _Section:
     return _Section(
         section.way_id,
         start,
@@ -157,15 +166,16 @@ def _source_slice(section, start, end):
     )
 
 
-def _edge_keys(nodes):
+def _edge_keys(nodes: NodeArray) -> npt.NDArray[np.uint64]:
     a, b = nodes[:-1], nodes[1:]
     distinct = a != b
-    return (np.minimum(a[distinct], b[distinct]).astype(np.uint64) << 32) | np.maximum(a[distinct], b[distinct]).astype(
-        np.uint64
-    )
+    low = np.minimum(a[distinct], b[distinct]).astype(np.uint64)
+    high = np.maximum(a[distinct], b[distinct]).astype(np.uint64)
+    keys: npt.NDArray[np.uint64] = (low << np.uint64(32)) | high
+    return keys
 
 
-def _degree_data(sources):
+def _degree_data(sources: Sequence[_Section]) -> tuple[set[int], UInt32Array, IntArray]:
     keys = np.concatenate([_edge_keys(section.nodes) for section in sources])
     if not len(keys):
         return set(), np.array([], dtype=np.uint32), np.array([], dtype=np.intp)
@@ -185,10 +195,10 @@ def _degree_data(sources):
     return set(map(int, nodes[degree != 2])), nodes.astype(np.uint32), degree
 
 
-def _split_sections(sources, junctions):
-    sections = []
+def _split_sections(sources: Iterable[_Section], junctions: set[int]) -> list[_Section]:
+    sections: list[_Section] = []
     for source in sources:
-        nodes = source.nodes.tolist()
+        nodes: list[int] = source.nodes.tolist()
         repeated = {node for node, count in Counter(nodes).items() if count > 1}
         cuts = [
             0,
@@ -205,11 +215,11 @@ def _split_sections(sources, junctions):
     return sorted(sections, key=_section_key)
 
 
-def _original_endpoint(section, side):
+def _original_endpoint(section: _Section, side: int) -> int:
     return section.source_start if side == 0 else section.source_end
 
 
-def _compatible(first, first_side, second, second_side):
+def _compatible(first: _Section, first_side: int, second: _Section, second_side: int) -> bool:
     if (first.tags.get('highway') in TRAIL_HIGHWAYS) != (second.tags.get('highway') in TRAIL_HIGHWAYS):
         return False
     if first.way_id == second.way_id:
@@ -225,19 +235,19 @@ def _compatible(first, first_side, second, second_side):
     )
 
 
-def _continuations(sections, degree_nodes, degree_values):
-    adjacency = defaultdict(list)
+def _continuations(sections: Sequence[_Section], degree_nodes: UInt32Array, degree_values: IntArray) -> dict[int, int]:
+    adjacency: defaultdict[int, list[int]] = defaultdict(list)
     for index, section in enumerate(sections):
         adjacency[int(section.nodes[0])].append(2 * index)
         adjacency[int(section.nodes[-1])].append(2 * index + 1)
     endpoints = np.asarray(list(adjacency), dtype=np.uint32)
     positions = np.searchsorted(degree_nodes, endpoints)
-    degree = {}
-    for node, position in zip(endpoints, positions, strict=True):
-        degree[int(node)] = (
-            int(degree_values[position]) if position < len(degree_nodes) and degree_nodes[position] == node else 0
+    degree: dict[int, int] = {}
+    for endpoint, position in zip(endpoints, positions, strict=True):
+        degree[int(endpoint)] = (
+            int(degree_values[position]) if position < len(degree_nodes) and degree_nodes[position] == endpoint else 0
         )
-    proposed = {}
+    proposed: dict[int, int] = {}
     for node, ports in adjacency.items():
         for port in ports:
             first, side = sections[port // 2], port % 2
@@ -256,9 +266,9 @@ def _continuations(sections, degree_nodes, degree_values):
     return {port: other for port, other in proposed.items() if proposed.get(other) == port}
 
 
-def _start_port(seed, pairs, used):
+def _start_port(seed: int, pairs: dict[int, int], used: set[int]) -> int:
     port = seed * 2
-    visited = set()
+    visited: set[int] = set()
     while port in pairs:
         if pairs[port] // 2 in used:
             return port
@@ -269,22 +279,22 @@ def _start_port(seed, pairs, used):
     return port
 
 
-def _assemble(sections, pairs):
-    used = set()
-    results = []
+def _assemble(sections: Sequence[_Section], pairs: dict[int, int]) -> list[Chain]:
+    used: set[int] = set()
+    results: list[Chain] = []
     for seed in range(len(sections)):
         if seed in used:
             continue
         port = _start_port(seed, pairs, used)
         nodes = array.array('I')
-        parts = []
-        seen_edges = set()
+        parts: list[SourcePart] = []
+        seen_edges: set[int] = set()
         while port // 2 not in used:
             index, side = port // 2, port % 2
             section = sections[index]
             reversed_direction = side == 1
             segment = section.nodes[::-1] if reversed_direction else section.nodes
-            values = segment.tolist()
+            values: list[int] = segment.tolist()
             edge_keys = [(min(a, b) << 32) | max(a, b) for a, b in itertools.pairwise(values) if a != b]
             section_edges = set(edge_keys)
             if len(section_edges) != len(edge_keys):
@@ -318,24 +328,32 @@ def _assemble(sections, pairs):
             if exit_port not in pairs:
                 break
             port = pairs[exit_port]
-        results.append({'nodes': nodes, 'source_parts': parts, **source_properties(parts)})
+        results.append((nodes, parts))
     return results
 
 
-def chain_ways(ways):
+def chain_ways(ways: Iterable[Way]) -> list[Way]:
     sources = _source_sections(ways)
     if not sources:
         return []
     junctions, degree_nodes, degree_values = _degree_data(sources)
     sections = _split_sections(sources, junctions)
     pairs = _continuations(sections, degree_nodes, degree_values)
-    results = _assemble(sections, pairs)
-    by_base = defaultdict(list)
-    for result in results:
-        base = min((part['way_id'] for part in result['source_parts']), key=_id_key)
-        result['id'] = base
-        by_base[str(base)].append(result)
-    ordered = []
+    by_base: defaultdict[str, list[Way]] = defaultdict(list)
+    for nodes, parts in _assemble(sections, pairs):
+        base = min((part['way_id'] for part in parts), key=_id_key)
+        properties = source_properties(parts)
+        by_base[str(base)].append(
+            {
+                'id': base,
+                'nodes': nodes,
+                'source_parts': parts,
+                'name': properties['name'],
+                'highway': properties['highway'],
+                'pavement': properties['pavement'],
+            }
+        )
+    ordered: list[Way] = []
     for group in sorted(by_base.values(), key=lambda items: _id_key(items[0]['id'])):
         group.sort(
             key=lambda way: tuple(

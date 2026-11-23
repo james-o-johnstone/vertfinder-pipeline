@@ -1,11 +1,13 @@
 import heapq
 import math
 from bisect import bisect_left
+from collections.abc import Iterable, Sequence
 
 from . import process
+from .models import Floats, Way
 
 
-def should_reverse(nodes, latitudes, longitudes, elevations):
+def should_reverse(nodes: Sequence[int], latitudes: Floats, longitudes: Floats, elevations: Floats) -> bool:
     first, last = nodes[0], nodes[-1]
     reverse = (float(elevations[last]), float(longitudes[last]), float(latitudes[last])) < (
         float(elevations[first]),
@@ -22,7 +24,9 @@ def should_reverse(nodes, latitudes, longitudes, elevations):
     return reverse
 
 
-def _cores(way, latitudes, longitudes, elevations, min_grad):
+def _cores(
+    way: Way, latitudes: Floats, longitudes: Floats, elevations: Floats, min_grad: float
+) -> list[tuple[float, int, int]]:
     nodes = list(way['nodes'])
     reverse = should_reverse(nodes, latitudes, longitudes, elevations)
     ordered = nodes[::-1] if reverse else nodes
@@ -42,19 +46,19 @@ def _cores(way, latitudes, longitudes, elevations, min_grad):
     floor = process.CLIMB_MIN_GRAD - 0.005
     potential = [gain - floor * distance for gain, distance in zip(absolute, distances, strict=True)]
 
-    def original_interval(a, b):
+    def original_interval(a: int, b: int) -> tuple[int, int]:
         return (len(nodes) - 1 - ends[b], len(nodes) - 1 - ends[a]) if reverse else (ends[a], ends[b])
 
-    def best(lo, hi):
+    def best(lo: int, hi: int) -> tuple[float, int, int] | None:
         if round(distances[hi] - distances[lo], 1) < process.CLIMB_MIN_DIST_M:
             return None
         ranks = sorted(range(lo + 1, hi + 1), key=lambda b: (-scores[b], b))
         suffix = potential[: hi + 1]
         for index in range(hi - 1, lo - 1, -1):
             suffix[index] = max(suffix[index], suffix[index + 1])
-        heap = []
+        heap: list[tuple[float, int, int, int]] = []
 
-        def push(a, rank):
+        def push(a: int, rank: int) -> None:
             minimum = bisect_left(distances, distances[a] + process.CLIMB_MIN_DIST_M - 0.0500001, a + 1, hi + 1)
             if minimum > hi or suffix[minimum] + 1e-7 < potential[a]:
                 return
@@ -87,7 +91,8 @@ def _cores(way, latitudes, longitudes, elevations, min_grad):
             push(a, rank + 1)
         return None
 
-    selected, pending = [], [(0, count)]
+    selected: list[tuple[float, int, int]] = []
+    pending = [(0, count)]
     while pending:
         lo, hi = pending.pop()
         candidate = best(lo, hi)
@@ -100,8 +105,17 @@ def _cores(way, latitudes, longitudes, elevations, min_grad):
     return selected
 
 
-def trim_ways(ways, latitudes, longitudes, elevations, min_grad, *, quiet=False):
-    result, trimmed = [], 0
+def trim_ways(
+    ways: Iterable[Way],
+    latitudes: Floats,
+    longitudes: Floats,
+    elevations: Floats,
+    min_grad: float,
+    *,
+    quiet: bool = False,
+) -> list[Way]:
+    result: list[Way] = []
+    trimmed = 0
     for way in ways:
         if process.all_steps(way) or any(math.isnan(float(elevations[n])) for n in way['nodes']):
             result.append(way)

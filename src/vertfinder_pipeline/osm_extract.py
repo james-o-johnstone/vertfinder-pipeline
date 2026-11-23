@@ -7,27 +7,32 @@ import resource
 import sys
 import tempfile
 import time
+from collections.abc import Callable, Sequence
 from contextlib import ExitStack, nullcontext
 from pathlib import Path
+from typing import Any
 
 import osmium
 from shapely.geometry import LineString, Point
-from shapely.prepared import prep
+from shapely.prepared import PreparedGeometry, prep
 
 from . import process
 from .coverage_geometry import Geometry
+from .models import JsonObject
 from .osm_acquisition import osm_timestamp
 from .regional_build import _check_disk, _finite, atomic_json, hash_file, read_json, validate_coverage
 
+type WayContent = tuple[int, tuple[int, ...], dict[str, str], list[tuple[float, float]]]
+
 
 class _Order(osmium.SimpleHandler):
-    def __init__(self, check_disk):
+    def __init__(self, check_disk: Callable[[], None]) -> None:
         super().__init__()
         self.last_node = self.last_way = -1
         self.count = 0
         self.check_disk = check_disk
 
-    def node(self, node):
+    def node(self, node: osmium.osm.Node) -> None:
         if node.id <= self.last_node:
             raise ValueError('Input nodes must be sorted with one version per ID')
         self.last_node = node.id
@@ -35,7 +40,7 @@ class _Order(osmium.SimpleHandler):
         if self.count % 100000 == 0:
             self.check_disk()
 
-    def way(self, way):
+    def way(self, way: osmium.osm.Way) -> None:
         if way.id <= self.last_way:
             raise ValueError('Input ways must be sorted with one version per ID')
         self.last_way = way.id
@@ -44,25 +49,28 @@ class _Order(osmium.SimpleHandler):
             self.check_disk()
 
 
-def _way_content(way):
-    coordinates = []
-    for node in way.nodes:
-        if not node.location.valid():
-            raise ValueError(f'Missing node reference {node.ref} in way {way.id}')
-        coordinates.append((node.lon, node.lat))
+def _way_content(way: Any, with_coordinates: bool) -> WayContent:
+    coordinates: list[tuple[float, float]] = []
+    if with_coordinates:
+        for node in way.nodes:
+            if not node.location.valid():
+                raise ValueError(f'Missing node reference {node.ref} in way {way.id}')
+            coordinates.append((node.lon, node.lat))
     return (way.version, tuple(node.ref for node in way.nodes), dict(way.tags), coordinates)
 
 
-def _copies(group):
+def _copies(group: Sequence[Any]) -> list[Any]:
     return [item for item in group if item is not None]
 
 
-def _report_digest(report):
+def _report_digest(report: JsonObject) -> str:
     stable = {key: value for key, value in report.items() if key not in ('report_sha256', 'status')}
     return hashlib.sha256(json.dumps(stable, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
-def extract_fingerprint(source_hashes, coverage, context_degrees, timestamp, all_highways=False):
+def extract_fingerprint(
+    source_hashes: dict[str, str], coverage: Any, context_degrees: float, timestamp: str, all_highways: bool = False
+) -> str:
     configuration = {
         'source_sha256': source_hashes,
         'coverage': coverage,
@@ -80,23 +88,23 @@ def extract_fingerprint(source_hashes, coverage, context_degrees, timestamp, all
 
 
 def prepare_osm_extract(
-    sources,
-    output,
-    coverage=None,
-    context_degrees=None,
-    expected_timestamp=None,
-    min_free_disk_gib=30,
+    source_paths: Sequence[str | Path],
+    output_path: str | Path,
+    coverage: str | Path | JsonObject | None = None,
+    context_degrees: float | None = None,
+    expected_timestamp: str | None = None,
+    min_free_disk_gib: float = 30,
     *,
-    all_highways=False,
-):
-    if not sources or len(set(map(str, sources))) != len(sources):
+    all_highways: bool = False,
+) -> JsonObject:
+    if not source_paths or len(set(map(str, source_paths))) != len(source_paths):
         raise ValueError('Distinct local source paths are required')
-    sources = sorted(Path(source).resolve() for source in sources)
+    sources = sorted(Path(source).resolve() for source in source_paths)
     if len(set(sources)) != len(sources) or not all(source.is_file() for source in sources):
         raise ValueError('Distinct existing local sources are required')
-    output = Path(output).absolute()
+    output = Path(output_path).absolute()
     coverage_path = Path(coverage).resolve() if isinstance(coverage, (str, Path)) else None
-    value = read_json(coverage_path) if coverage_path else coverage
+    value: Any = read_json(coverage_path) if coverage_path else coverage
     if type(all_highways) is not bool:
         raise ValueError('all_highways must be boolean')
     context_degrees = (0 if all_highways else 0.05) if context_degrees is None else context_degrees
@@ -125,7 +133,7 @@ def prepare_osm_extract(
         except BlockingIOError as error:
             raise RuntimeError('Another OSM extraction is active') from error
         if product is not None and (
-            product.is_empty() or product._geometry.geom_type not in ('Polygon', 'MultiPolygon')
+            product.is_empty() or product.geometry.geom_type not in ('Polygon', 'MultiPolygon')
         ):
             raise ValueError('Nonempty polygon coverage is required')
         timestamps = [osm_timestamp(source) for source in sources]
@@ -140,7 +148,7 @@ def prepare_osm_extract(
         if coverage_path and read_json(coverage_path) != value:
             raise ValueError('Coverage changed during extraction')
         if output.exists():
-            report = read_json(report_path)
+            report: JsonObject = read_json(report_path)
             if (
                 report.get('status') == 'completed'
                 and report.get('fingerprint') == fingerprint
@@ -163,7 +171,8 @@ def prepare_osm_extract(
         config = {'min_free_disk_gib': min_free_disk_gib}
         check_disk = functools.partial(_check_disk, config, output.parent)
         check_disk()
-        selected, references = set(), set()
+        selected: set[int] = set()
+        references: set[int] = set()
         duplicate_selected = 0
         pool = osmium.io.ThreadPool(4)
         with (
@@ -171,18 +180,20 @@ def prepare_osm_extract(
             ExitStack() as stack,
         ):
             scratch = Path(directory)
-            context_shape = None
+            context_shape: PreparedGeometry[Any] | None = None
             if product is not None:
                 context = stack.enter_context(product.buffer(context_degrees))
-                if context._geometry.bounds[0] < -180 or context._geometry.bounds[2] > 180:
+                if context.geometry.bounds[0] < -180 or context.geometry.bounds[2] > 180:
                     raise ValueError('Dateline-crossing context is not supported')
-                context_shape = prep(context._geometry)
-            processors = []
-            locations = []
+                context_shape = prep(context.geometry)
+            processors: list[osmium.FileProcessor] = []
+            locations: list[Any] = []
             for index, source in enumerate(sources):
                 types = osmium.osm.WAY if all_highways else osmium.osm.NODE | osmium.osm.WAY
                 processor = osmium.FileProcessor(str(source), types, thread_pool=pool)
-                processor.with_filter(osmium.filter.KeyFilter('highway').enable_for(osmium.osm.WAY))
+                highways = osmium.filter.KeyFilter('highway')
+                highways.enable_for(osmium.osm.WAY)
+                processor.with_filter(highways)
                 if not all_highways:
                     cache = osmium.index.create_map(f'sparse_file_array,{scratch / (str(index) + ".idx")}')
                     locations.append(cache)
@@ -204,26 +215,14 @@ def prepare_osm_extract(
                 way = copies[0]
                 if not any(copy.tags.get('highway') for copy in copies):
                     continue
-                content = (
-                    (way.version, tuple(node.ref for node in way.nodes), dict(way.tags))
-                    if all_highways
-                    else _way_content(way)
-                )
-                if any(
-                    (
-                        (copy.version, tuple(node.ref for node in copy.nodes), dict(copy.tags))
-                        if all_highways
-                        else _way_content(copy)
-                    )
-                    != content
-                    for copy in copies[1:]
-                ):
+                content = _way_content(way, not all_highways)
+                if any(_way_content(copy, not all_highways) != content for copy in copies[1:]):
                     raise ValueError(f'Conflicting source way {way.id}')
                 include = all_highways
                 if not all_highways and content[3]:
                     coordinates = content[3]
                     geometry = LineString(coordinates) if len(set(coordinates)) > 1 else Point(coordinates[0])
-                    include = context_shape.intersects(geometry)
+                    include = context_shape is not None and context_shape.intersects(geometry)
                 if include:
                     selected.add(way.id)
                     references.update(content[1])
@@ -257,9 +256,10 @@ def prepare_osm_extract(
                             if not item.location.valid():
                                 raise ValueError(f'Invalid selected node reference {item.id}')
                             if len(copies) > 1:
-                                content = (item.version, item.location.lon, item.location.lat, dict(item.tags))
+                                node_content = (item.version, item.location.lon, item.location.lat, dict(item.tags))
                                 if any(
-                                    (copy.version, copy.location.lon, copy.location.lat, dict(copy.tags)) != content
+                                    (copy.version, copy.location.lon, copy.location.lat, dict(copy.tags))
+                                    != node_content
                                     for copy in copies[1:]
                                 ):
                                     raise ValueError(f'Conflicting source node {item.id}')

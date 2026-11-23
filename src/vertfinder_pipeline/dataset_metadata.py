@@ -1,13 +1,17 @@
 import json
 import sqlite3
+from collections.abc import Iterable
 from contextlib import closing
 from pathlib import Path
+from typing import Any
+
+from .models import JsonObject
 
 CORE_MODEL = 'native-node-v1'
 SOURCES = {'viewfinder', 'copernicus'}
 
 
-def _checked(value):
+def _checked(value: Any) -> JsonObject:
     if (
         not isinstance(value, dict)
         or value.get('version') != 1
@@ -25,7 +29,7 @@ def _checked(value):
     }
 
 
-def read_metadata(path):
+def read_metadata(path: str | Path) -> JsonObject:
     unknown = {'version': 1, 'elevationSources': [], 'coreModel': 'unknown', 'complete': False}
     with closing(sqlite3.connect(f'{Path(path).resolve().as_uri()}?mode=ro', uri=True)) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dataset_metadata'").fetchone():
@@ -34,7 +38,9 @@ def read_metadata(path):
     return _checked(json.loads(row[0])) if row else unknown
 
 
-def write_metadata(path, sources, *, core_model=CORE_MODEL, complete=True):
+def write_metadata(
+    path: str | Path, sources: Iterable[str], *, core_model: str = CORE_MODEL, complete: bool = True
+) -> JsonObject:
     value = _checked({'version': 1, 'elevationSources': list(sources), 'coreModel': core_model, 'complete': complete})
     with closing(sqlite3.connect(path)) as db, db:
         db.execute('CREATE TABLE IF NOT EXISTS dataset_metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL)')
@@ -45,7 +51,7 @@ def write_metadata(path, sources, *, core_model=CORE_MODEL, complete=True):
     return value
 
 
-def merge_metadata(values):
+def merge_metadata(values: Iterable[JsonObject]) -> JsonObject:
     values = [_checked(value) for value in values]
     models = {value['coreModel'] for value in values}
     return {

@@ -10,6 +10,7 @@ import unittest
 from contextlib import redirect_stdout, suppress
 from io import StringIO
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import numpy as np
@@ -27,7 +28,7 @@ class ManifestFixture(unittest.TestCase):
         self.osm = self.root / 'input.osm'
         self.osm.write_text('<osm version="0.6"></osm>')
         self.manifest = self.root / 'manifest.json'
-        self.data = {
+        self.data: dict[str, Any] = {
             'version': 1,
             'output_root': 'builds',
             'elevation_cache': 'cache',
@@ -75,7 +76,7 @@ class ManifestTest(ManifestFixture):
         self.assertFalse((self.root / 'builds').exists())
 
     def test_unknown_fields_types_and_ids_are_rejected(self):
-        mutations = [
+        mutations: list[tuple[dict[str, Any], dict[str, Any]]] = [
             ({'version': True}, {}),
             ({'version': 2}, {}),
             ({'typo': 1}, {}),

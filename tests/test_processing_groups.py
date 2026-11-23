@@ -3,11 +3,12 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 from tests.test_coverage_geometry import rectangle
 from tests.test_osm_extract import TIMESTAMP, write_pbf
-from vertfinder_pipeline import osm_extract, processing_groups
+from vertfinder_pipeline import processing_groups, regional_build
 from vertfinder_pipeline.regional_build import load_manifest, read_json
 
 
@@ -23,7 +24,7 @@ class ProcessingGroupsTest(unittest.TestCase):
         ]:
             write_pbf(self.root / f'{name}.osm.pbf', nodes, ways)
         (self.root / 'coverage.json').write_text(json.dumps(rectangle(-2, -2, 2, 2)))
-        self.regions = {
+        self.regions: dict[str, Any] = {
             'version': 1,
             'output_root': 'old-builds',
             'elevation_cache': 'cache',
@@ -43,7 +44,7 @@ class ProcessingGroupsTest(unittest.TestCase):
         self.region_path = self.root / 'regions.json'
         self.region_path.write_text(json.dumps(self.regions))
         self.path = self.root / 'groups.json'
-        self.config = {
+        self.config: dict[str, Any] = {
             'version': 1,
             'regions_manifest': 'regions.json',
             'expected_timestamp': TIMESTAMP,
@@ -62,7 +63,7 @@ class ProcessingGroupsTest(unittest.TestCase):
         return processing_groups.prepare_groups(self.path)
 
     def test_member_accounting_and_root_aliases_are_rejected_before_outputs(self):
-        mutations = [
+        mutations: list[tuple[dict[str, Any]]] = [
             ({'groups': [{'id': 'joint', 'members': ['a', 'b']}]},),
             ({'groups': [{'id': 'joint', 'members': ['a', 'b', 'c', 'missing']}]},),
             ({'groups': [{'id': 'joint', 'members': ['a', 'b']}, {'id': 'single', 'members': ['b', 'c']}]},),
@@ -236,7 +237,7 @@ class ProcessingGroupsTest(unittest.TestCase):
     def test_recipe_edit_after_audit_blocks_publication(self):
         self.prepare()
         before = (self.root / 'compiled.json').read_bytes()
-        original_hash = osm_extract.hash_file
+        original_hash = regional_build.hash_file
         original_audit = processing_groups._audit
         changed = False
 

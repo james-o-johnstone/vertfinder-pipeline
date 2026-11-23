@@ -1,6 +1,7 @@
 import array
 import hashlib
 import math
+from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
 
@@ -8,12 +9,19 @@ import numpy as np
 
 from . import process
 from .disk_chaining import iter_chains
+from .disk_graph import GraphStore
 from .elevation_sources import make_sampler
+from .models import Float32Array, Float64Array, JsonObject, Way
 
 
 def sample_graph_elevations(
-    store, cache_dir, *, batch_size=262144, cache_bytes=2 * 1024**3, elevation_source='copernicus'
-):
+    store: GraphStore,
+    cache_dir: str | Path,
+    *,
+    batch_size: int = 262144,
+    cache_bytes: int = 2 * 1024**3,
+    elevation_source: str = 'copernicus',
+) -> JsonObject:
     if type(batch_size) is not int or batch_size < 1:
         raise ValueError('Elevation batch size must be a positive integer')
     sampler = make_sampler(elevation_source, cache_dir, cache_bytes=cache_bytes)
@@ -36,7 +44,8 @@ def sample_graph_elevations(
         if actual != expected:
             raise ValueError(f'Previously sampled elevation tile changed: {name}')
         sampler.store.used_tiles[name] = expected
-    valid, sampled, last_id = reused, 0, None
+    valid, sampled = reused, 0
+    last_id: int | None = None
     print(f'    elevations: reusing {reused:,} stored heights; {total - reused:,} nodes remain', flush=True)
     while True:
         predicate, parameters = ('', ()) if last_id is None else ('AND id>?', (last_id,))
@@ -82,14 +91,14 @@ def sample_graph_elevations(
     }
 
 
-def iter_local_chains(store):
+def iter_local_chains(store: GraphStore) -> Iterator[tuple[Way, Float64Array, Float64Array, Float32Array]]:
     for way in iter_chains(store):
         references = list(dict.fromkeys(way['nodes']))
         coordinates = store.coordinates(references)
         if len(coordinates) != len(references):
             raise ValueError(f'Missing chain coordinates: {way["id"]}')
         positions = {node: index for index, node in enumerate(references)}
-        local = {**way, 'nodes': array.array('I', (positions[node] for node in way['nodes']))}
+        local: Way = {**way, 'nodes': array.array('I', (positions[node] for node in way['nodes']))}
         latitudes = np.array([coordinates[n][0] for n in references], dtype=np.float64)
         longitudes = np.array([coordinates[n][1] for n in references], dtype=np.float64)
         elevations = np.array(
@@ -98,7 +107,9 @@ def iter_local_chains(store):
         yield local, latitudes, longitudes, elevations
 
 
-def write_graph_climbs(store, db_path, *, elevation_source=None):
+def write_graph_climbs(
+    store: GraphStore, db_path: str | Path, *, elevation_source: str | None = None
+) -> dict[str, int]:
     hills = split_count = trimmed_count = 0
     with closing(process.open_climbs_db(Path(db_path))) as db:
         for way, latitudes, longitudes, elevations in iter_local_chains(store):

@@ -3,6 +3,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import numpy as np
@@ -55,8 +56,8 @@ class ViewfinderTest(unittest.TestCase):
         viewfinder._archive.cache_clear()
         self.addCleanup(viewfinder._archive.cache_clear)
         with (
-            patch.object(viewfinder.requests, 'head', return_value=response(status=404)) as head,
-            patch.object(viewfinder.requests, 'get', side_effect=AssertionError('unexpected fallback')),
+            patch('vertfinder_pipeline.viewfinder.requests.head', return_value=response(status=404)) as head,
+            patch('vertfinder_pipeline.viewfinder.requests.get', side_effect=AssertionError('unexpected fallback')),
         ):
             with self.assertRaisesRegex(ElevationCoverageError, 'Viewfinder coverage'):
                 process.lookup_elevations([51.5], [-2.5], source='viewfinder', cache_dir=self.cache)
@@ -74,7 +75,7 @@ class ViewfinderTest(unittest.TestCase):
         body = data.getvalue()
 
         def head(url, **kwargs):
-            response = requests.Response()
+            response: Any = requests.Response()
             response.status_code = 200
             response.headers = {'Content-Length': str(len(body)), 'ETag': 'head-format'}
             response._content = b''
@@ -83,7 +84,7 @@ class ViewfinderTest(unittest.TestCase):
 
         def get(url, headers, **kwargs):
             if 'If-Match' in headers and headers['If-Match'] != 'get-format':
-                response = requests.Response()
+                response: Any = requests.Response()
                 response.status_code = 412
                 response._content = b''
                 response._content_consumed = True
@@ -96,7 +97,10 @@ class ViewfinderTest(unittest.TestCase):
             response._content_consumed = True
             return response
 
-        with patch.object(viewfinder.requests, 'head', head), patch.object(viewfinder.requests, 'get', get):
+        with (
+            patch('vertfinder_pipeline.viewfinder.requests.head', head),
+            patch('vertfinder_pipeline.viewfinder.requests.get', get),
+        ):
             self.assertTrue(viewfinder.download_tile(self.cache / 'N51W003.hgt'))
         self.assertEqual((self.cache / 'N51W003.hgt').read_bytes(), hgt_bytes())
         self.assertFalse((self.cache / 'unused.txt').exists())
@@ -104,11 +108,11 @@ class ViewfinderTest(unittest.TestCase):
     def test_ignored_range_response_is_rejected_before_body_read(self):
         from vertfinder_pipeline import viewfinder
 
-        response = requests.Response()
+        response: Any = requests.Response()
         response.status_code = 200
         response._content = b''
         response._content_consumed = True
-        with patch.object(viewfinder.requests, 'get', return_value=response):
+        with patch('vertfinder_pipeline.viewfinder.requests.get', return_value=response):
             reader = viewfinder.RemoteArchive('https://example.test/data.zip', 1000)
             with self.assertRaisesRegex(ValueError, 'Range|range'):
                 reader.read(20)
@@ -118,14 +122,14 @@ class ViewfinderTest(unittest.TestCase):
 
         responses = []
         for first, etag in [(0, 'first'), (5, 'changed')]:
-            response = requests.Response()
+            response: Any = requests.Response()
             response.status_code = 206
             response.headers = {'Content-Range': f'bytes {first}-{first + 4}/10', 'ETag': etag}
             response._content = b'x' * 5
             response._content_consumed = True
             responses.append(response)
         reader = viewfinder.RemoteArchive('https://example.test/data.zip', 10)
-        with patch.object(viewfinder.requests, 'get', side_effect=responses) as get:
+        with patch('vertfinder_pipeline.viewfinder.requests.get', side_effect=responses) as get:
             self.assertEqual(reader.read(5), b'x' * 5)
             with self.assertRaisesRegex(ValueError, 'changed'):
                 reader.read(5)

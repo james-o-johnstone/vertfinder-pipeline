@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import numpy as np
@@ -33,7 +34,7 @@ def write_tile(cache, lat=51, lon=-3, values=((0, 10), (20, 30)), transform=None
 
 
 def response(content=b'', status=200, content_type='image/tiff', length=None):
-    result = requests.Response()
+    result: Any = requests.Response()
     result.status_code = status
     result._content = content
     result._content_consumed = True

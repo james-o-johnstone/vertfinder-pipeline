@@ -9,7 +9,7 @@ from contextlib import closing, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
-from typing import ClassVar
+from typing import Any, ClassVar, cast
 from unittest.mock import patch
 
 import numpy as np
@@ -18,9 +18,10 @@ from tests.osm_fixtures import write_osm
 from tests.test_elevation_sources import response, write_tile
 from tests.test_way_chaining import _way as _source_way
 from vertfinder_pipeline import process
+from vertfinder_pipeline.models import Way, WayId
 
 
-def _way(way_id, pavement=False):
+def _way(way_id: WayId, pavement: bool = False) -> Way:
     return {'id': way_id, 'highway': 'tertiary', 'name': 'Test Hill', 'nodes': [0, 1, 2], 'pavement': pavement}
 
 
@@ -345,7 +346,7 @@ class RawWayFeaturesTest(unittest.TestCase):
             ([0.0, 0.001, 0.001, 0.002], [0.0, 10.0, 10.0, 20.0], 2),
         ):
             with self.subTest(longitudes=longitudes):
-                way = {**_way(1), 'nodes': list(range(len(longitudes)))}
+                way: Way = {**_way(1), 'nodes': list(range(len(longitudes)))}
                 features = process._way_features(way, [0.0] * len(longitudes), longitudes, elevations)
                 self.assertEqual(len(features), expected_count)
                 self.assertEqual([feature['properties']['gradient'] for feature in features], [9.0] * expected_count)
@@ -464,7 +465,9 @@ class ShortStaircaseTest(unittest.TestCase):
 
     def test_all_steps_needs_every_source_part_to_be_steps(self):
         self.assertTrue(process.all_steps(self.way('steps')))
-        mixed = {**self.way('steps'), 'source_parts': [{'tags': {'highway': 'steps'}}, {'tags': {'highway': 'path'}}]}
+        mixed = cast(
+            Any, {**self.way('steps'), 'source_parts': [{'tags': {'highway': 'steps'}}, {'tags': {'highway': 'path'}}]}
+        )
         self.assertFalse(process.all_steps(mixed))
         self.assertFalse(process.all_steps(self.way('path')))
 
@@ -670,7 +673,7 @@ class SourceExtractionTest(unittest.TestCase):
             for i in (1, 2, 3, 4)
         ]
         handler = process.WayHandler()
-        handler.way(SimpleNamespace(id=7, nodes=nodes, tags={'highway': 'path'}))
+        handler.way(cast(Any, SimpleNamespace(id=7, nodes=nodes, tags={'highway': 'path'})))
         parts = handler.ways[0]['source_parts']
         self.assertEqual(
             [(part['start'], part['end'], part['source_start'], part['source_end']) for part in parts], [(1, 2, 2, 3)]
@@ -972,7 +975,7 @@ class TrimWaysToClimbCoresTest(unittest.TestCase):
         fixture = json.loads((Path(__file__).parent / 'fixtures/grove-avenue.json').read_text())
         coordinates = np.array(fixture['coordinates'])
         elevations = np.array(fixture['elevations'], dtype=np.float32)
-        way = {
+        way: Way = {
             'id': 'grove',
             'name': 'Grove Avenue',
             'highway': 'residential',
@@ -994,7 +997,7 @@ class TrimWaysToClimbCoresTest(unittest.TestCase):
         elevations = np.interp(distances, [0, 100, 400, 500], [0, 0, 30, 30])
         selected = []
         for nodes in (list(range(9)), list(reversed(range(9)))):
-            way = {'id': 'uneven', 'name': 'Uneven', 'highway': 'path', 'pavement': False, 'nodes': nodes}
+            way: Way = {'id': 'uneven', 'name': 'Uneven', 'highway': 'path', 'pavement': False, 'nodes': nodes}
             with redirect_stdout(StringIO()):
                 parts = process.trim_ways_to_climb_cores([way], latitudes, longitudes, elevations)
             climbs = [p for p in parts if p.get('climb', True)]

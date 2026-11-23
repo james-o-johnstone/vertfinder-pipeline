@@ -10,6 +10,7 @@ from io import StringIO
 from pathlib import Path
 
 from vertfinder_pipeline import process, regional_artifacts
+from vertfinder_pipeline.models import Way
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -21,7 +22,7 @@ class ArtifactFixture(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.database = self.root / 'climbs.db'
         self.geojson = self.root / 'gradients-ways.geojson'
-        way = {'id': 17, 'nodes': [0, 1, 2], 'highway': 'path', 'name': 'Hill', 'pavement': False}
+        way: Way = {'id': 17, 'nodes': [0, 1, 2], 'highway': 'path', 'name': 'Hill', 'pavement': False}
         with redirect_stdout(StringIO()):
             process.build_climbs_database([way], [51, 51, 51], [-2, -1.995, -1.990], [0, 50, 100], self.database)
             process.build_way_tiles_geojson(self.database, self.geojson)
@@ -38,7 +39,7 @@ class ArtifactValidationTest(ArtifactFixture):
 
     def test_short_staircase_database_validates(self):
         database = self.root / 'stairs.db'
-        way = {'id': 18, 'nodes': [0, 1, 2, 3], 'highway': 'steps', 'name': '', 'pavement': False}
+        way: Way = {'id': 18, 'nodes': [0, 1, 2, 3], 'highway': 'steps', 'name': '', 'pavement': False}
         with redirect_stdout(StringIO()):
             process.build_climbs_database(
                 [way], [51.44, 51.440195, 51.44039, 51.440585], [-2.58] * 4, [0, 10, 20, 30], database

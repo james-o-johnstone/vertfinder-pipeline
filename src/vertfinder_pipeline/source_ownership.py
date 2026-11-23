@@ -4,17 +4,19 @@ import json
 import re
 import sqlite3
 import sys
+from collections.abc import Sequence
 from contextlib import closing
 from pathlib import Path
 
 import osmium
 
 from . import process
+from .models import JsonObject
 from .osm_acquisition import osm_timestamp
 from .regional_build import _check_disk, hash_file
 
 
-def ownership_signature():
+def ownership_signature() -> str:
     value = {
         'code': hash_file(Path(__file__)),
         'eligibility': hash_file(Path(process.__file__)),
@@ -24,15 +26,17 @@ def ownership_signature():
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
-def audit_ownership(groups, database, expected_timestamp, min_free_disk_gib=30):
-    if not groups or len({group['id'] for group in groups}) != len(groups):
+def audit_ownership(
+    group_list: Sequence[JsonObject], database_path: str | Path, expected_timestamp: str, min_free_disk_gib: float = 30
+) -> JsonObject:
+    if not group_list or len({group['id'] for group in group_list}) != len(group_list):
         raise ValueError('Distinct ownership groups are required')
-    groups = sorted(groups, key=lambda group: group['id'])
+    groups = sorted(group_list, key=lambda group: group['id'])
     for group in groups:
         if not re.fullmatch(r'[a-z0-9][a-z0-9_-]*', group['id']):
             raise ValueError('Invalid ownership group id')
     paths = [Path(group['osm_file']).resolve() for group in groups]
-    database = Path(database).absolute()
+    database = Path(database_path).absolute()
     process._validate_output_paths(paths, [database])
     if database.exists() or database.is_symlink():
         raise ValueError('Ownership database must be a fresh output')
@@ -54,7 +58,7 @@ def audit_ownership(groups, database, expected_timestamp, min_free_disk_gib=30):
             'CREATE TABLE owners(kind INTEGER,id INTEGER,group_number INTEGER,'
             'PRIMARY KEY(kind,id,group_number)) WITHOUT ROWID'
         )
-        batch = []
+        batch: list[tuple[int, int, int]] = []
         for number, path in enumerate(paths):
             print(f'ownership: scanning {groups[number]["id"]}', file=sys.stderr, flush=True)
             last = -1
@@ -62,6 +66,8 @@ def audit_ownership(groups, database, expected_timestamp, min_free_disk_gib=30):
             processor = osmium.FileProcessor(str(path), osmium.osm.WAY, thread_pool=pool)
             processor.with_filter(osmium.filter.KeyFilter('highway'))
             for way in processor:
+                if not isinstance(way, osmium.osm.Way):
+                    continue
                 if way.id <= last:
                     raise ValueError('Ownership input ways must be sorted with unique IDs')
                 last = way.id
