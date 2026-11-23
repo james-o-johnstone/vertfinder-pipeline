@@ -1,13 +1,15 @@
 # Processing groups
 
-Adjacent regions need a common original-way graph before hill detection. Define
-processing groups over a [regional input manifest](regional-builds.md); product
-coverage remains attached to the original members, separately from this build partition.
+Neighbouring regions that share roads must be processed together, or the same border
+road becomes different climbs in each build. Processing groups partition a
+[regional input manifest](regional-builds.md) into graph-disjoint groups, merge each
+multi-region group into one input, and prove that no running-eligible way or node is
+shared between groups.
 
 ```json
 {
   "version": 1,
-  "regions_manifest": "../launch-inputs/regions.json",
+  "regions_manifest": "regions.json",
   "expected_timestamp": "2026-10-14T20:21:12Z",
   "output_root": "prepared",
   "build_output_root": "builds",
@@ -21,7 +23,7 @@ coverage remains attached to the original members, separately from this build pa
 ```
 
 Every region in the referenced manifest must appear exactly once across the groups;
-include the remaining groups when using the full launch manifest. Unknown fields,
+a region with no neighbours is a group of one. Unknown fields,
 invalid IDs, duplicate/missing members, aliases and overlapping protected roots fail
 before preparation. Paths resolve beside the group manifest.
 
@@ -67,7 +69,7 @@ stops, not OS hard caps. Interrupted unique scratch remains inspectable.
 
 The compiled manifest and its `.report.json` companion are replaced per-file after
 all checks pass. The report preserves all member declarations. Multi-input build
-groups omit coverage rather than attaching an incomplete member polygon; single
-city groups retain their coverage. Product coverage publication is separate.
+groups omit coverage rather than attaching an incomplete member polygon;
+single-region groups keep their coverage.
 Parsed manifest/coverage bytes are bound to the input snapshot, and producer recipes
 are rechecked before completion, including reused merges.
