@@ -12,3 +12,6 @@ climbs.db
 viewfinder_tiles/
 copernicus_tiles/
 benchmark-data/
+results/
+resources/
+.snakemake/

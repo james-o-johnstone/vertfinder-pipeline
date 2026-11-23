@@ -1,0 +1,11 @@
+elevation_source: viewfinder
+elevation_cache: resources/elevation
+min_free_disk_gib: 30
+max_rss_gib: 6
+sources:
+  bristol-local:
+    path: data/bristol.osm.pbf
+groups:
+  bristol:
+    sources: [bristol-local]
+places: true

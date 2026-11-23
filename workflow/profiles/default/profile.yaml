@@ -1,0 +1,6 @@
+cores: 1
+resources:
+  mem_mb: 8192
+rerun-incomplete: true
+printshellcmds: true
+show-failed-logs: true

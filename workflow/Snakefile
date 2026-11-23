@@ -1,0 +1,19 @@
+from snakemake.utils import min_version, validate
+
+min_version("9.27")
+
+
+validate(config, "schemas/config.schema.yaml")
+
+
+include: "rules/common.smk"
+include: "rules/acquire.smk"
+include: "rules/groups.smk"
+include: "rules/region.smk"
+include: "rules/combine.smk"
+
+
+rule all:
+    input:
+        "results/combined/report.json",
+    default_target: True
