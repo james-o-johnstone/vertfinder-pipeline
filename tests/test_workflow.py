@@ -12,6 +12,7 @@ from contextlib import closing
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 import osmium
 import yaml
@@ -57,6 +58,12 @@ def planned_jobs(output):
 
 
 class WorkflowTest(unittest.TestCase):
+    served: tempfile.TemporaryDirectory[str]
+    template: tempfile.TemporaryDirectory[str]
+    solo: dict[str, Any]
+    built: Path
+    first_run: subprocess.CompletedProcess[str]
+
     @classmethod
     def setUpClass(cls):
         cls.served = tempfile.TemporaryDirectory()
