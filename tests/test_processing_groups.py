@@ -6,9 +6,9 @@ import unittest
 from unittest.mock import patch
 
 from pipeline import processing_groups
-from pipeline import launch_extract
+from pipeline import osm_extract
 from pipeline.regional_build import load_manifest, read_json
-from tests.test_launch_extract import TIMESTAMP, write_pbf
+from tests.test_osm_extract import TIMESTAMP, write_pbf
 from tests.test_coverage_geometry import rectangle
 
 
@@ -203,18 +203,18 @@ class ProcessingGroupsTest(unittest.TestCase):
     def test_recipe_edit_after_audit_blocks_publication(self):
         self.prepare()
         before = (self.root / 'compiled.json').read_bytes()
-        original_hash = launch_extract.hash_file
+        original_hash = osm_extract.hash_file
         original_audit = processing_groups._audit
         changed = False
         def hash_recipe(path):
             digest = original_hash(path)
-            return 'f' * 64 if changed and Path(path).name == 'launch_extract.py' else digest
+            return 'f' * 64 if changed and Path(path).name == 'osm_extract.py' else digest
         def change_after_audit(*args):
             nonlocal changed
             result = original_audit(*args)
             changed = True
             return result
-        with patch('pipeline.launch_extract.hash_file', side_effect=hash_recipe), patch('pipeline.processing_groups._audit', side_effect=change_after_audit):
+        with patch('pipeline.osm_extract.hash_file', side_effect=hash_recipe), patch('pipeline.processing_groups._audit', side_effect=change_after_audit):
             with self.assertRaises(RuntimeError):
                 self.prepare()
         self.assertEqual((self.root / 'compiled.json').read_bytes(), before)

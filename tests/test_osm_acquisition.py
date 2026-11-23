@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import osmium
-from pipeline import launch_acquisition
+from pipeline import osm_acquisition
 
 
 TIMESTAMP = '2026-10-14T20:21:12Z'
@@ -62,7 +62,7 @@ class AcquisitionTest(unittest.TestCase):
         self.output = self.root / 'inputs'
 
     def acquire(self, timestamp=TIMESTAMP):
-        return launch_acquisition.acquire_source(self.source, self.output, timestamp, min_free_disk_gib=0)
+        return osm_acquisition.acquire_source(self.source, self.output, timestamp, min_free_disk_gib=0)
 
     def test_verified_content_and_actual_header_are_recorded(self):
         report = self.acquire()
@@ -147,5 +147,5 @@ class AcquisitionTest(unittest.TestCase):
         manifest.write_text(json.dumps(config))
         before = manifest.read_bytes()
         with self.assertRaisesRegex(ValueError, '[Mm]anifest'):
-            launch_acquisition.acquire_manifest(manifest)
+            osm_acquisition.acquire_manifest(manifest)
         self.assertEqual(manifest.read_bytes(), before)

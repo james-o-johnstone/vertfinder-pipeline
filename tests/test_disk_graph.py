@@ -33,7 +33,7 @@ class DiskExtractionTest(unittest.TestCase):
         counts, result, coordinates = self.extract(nodes, ways)
         self.assertEqual(counts, {'input_ways': 2, 'unique_nodes': 3})
         with redirect_stdout(StringIO()):
-            expected, lat, lon = process.extract_ways(osm_file=self.path)
+            expected, lat, lon = process.extract_ways(self.path)
         for got, want in zip(result, expected):
             self.assertEqual(got['source_parts'], want['source_parts'])
             self.assertEqual([coordinates[n] for n in got['nodes']], [(lat[n], lon[n]) for n in want['nodes']])

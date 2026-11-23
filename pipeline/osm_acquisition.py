@@ -1,6 +1,5 @@
 import fcntl
 import hashlib
-import json
 import re
 import shutil
 import time

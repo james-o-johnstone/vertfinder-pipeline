@@ -9,8 +9,8 @@ import uuid
 
 from . import process
 from . import regional_build as rb
-from .launch_acquisition import osm_timestamp
-from .launch_extract import _report_digest, extract_fingerprint
+from .osm_acquisition import osm_timestamp
+from .osm_extract import _report_digest, extract_fingerprint
 from .source_ownership import ownership_signature
 
 
@@ -183,7 +183,7 @@ def _prepare_group(config, group, state, lock_fd):
         attempts = rb._safe_directory(directory / 'attempts', Path(config['output_root']))
         attempt = attempts / uuid.uuid4().hex
         attempt.mkdir()
-        command = [sys.executable, str(rb.ROOT / 'scripts/prepare-launch-extract.py'), '--all-highways',
+        command = [sys.executable, str(rb.ROOT / 'scripts/prepare-osm-extract.py'), '--all-highways',
                    '--output', str(attempt / 'input.osm.pbf'), '--expected-timestamp', config['expected_timestamp'],
                    '--min-free-disk-gib', str(config['min_free_disk_gib'])]
         for source in sources:

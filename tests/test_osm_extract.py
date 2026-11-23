@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import osmium
-from pipeline import launch_extract
+from pipeline import osm_extract
 from tests.test_coverage_geometry import rectangle
 from tests.osm_fixtures import Collector
 
@@ -23,7 +23,7 @@ def write_pbf(path, nodes, ways, timestamp=TIMESTAMP):
             writer.add_way(osmium.osm.mutable.Way(id=identifier, version=1, nodes=references, tags=tags))
 
 
-class LaunchExtractTest(unittest.TestCase):
+class OsmExtractTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -41,7 +41,7 @@ class LaunchExtractTest(unittest.TestCase):
         self.coverage['coordinates'].append(rectangle(-.2, -.2, .2, .2)['coordinates'][0])
 
     def prepare(self, sources=None, timestamp=TIMESTAMP):
-        return launch_extract.prepare_launch_extract(sources or [self.source], self.output, self.coverage,
+        return osm_extract.prepare_osm_extract(sources or [self.source], self.output, self.coverage,
                                                      context_degrees=0, expected_timestamp=timestamp,
                                                      min_free_disk_gib=0)
 
@@ -129,8 +129,8 @@ class LaunchExtractTest(unittest.TestCase):
     def test_coverage_change_during_reuse_validation_is_rejected(self):
         polygon = self.root / 'coverage.json'
         polygon.write_text(json.dumps(self.coverage))
-        launch_extract.prepare_launch_extract([self.source], self.output, polygon, 0, TIMESTAMP, 0)
-        real_hash = launch_extract.hash_file
+        osm_extract.prepare_osm_extract([self.source], self.output, polygon, 0, TIMESTAMP, 0)
+        real_hash = osm_extract.hash_file
         changed = False
 
         def change_coverage(path):
@@ -140,9 +140,9 @@ class LaunchExtractTest(unittest.TestCase):
                 polygon.write_text(json.dumps(rectangle(10, 10, 11, 11)))
             return real_hash(path)
 
-        with patch.object(launch_extract, 'hash_file', side_effect=change_coverage):
+        with patch.object(osm_extract, 'hash_file', side_effect=change_coverage):
             with self.assertRaisesRegex(ValueError, '[Cc]overage.*changed'):
-                launch_extract.prepare_launch_extract([self.source], self.output, polygon, 0, TIMESTAMP, 0)
+                osm_extract.prepare_osm_extract([self.source], self.output, polygon, 0, TIMESTAMP, 0)
 
     def test_report_only_provenance_and_count_corruption_is_rejected(self):
         self.prepare()
@@ -161,7 +161,7 @@ class LaunchExtractTest(unittest.TestCase):
     def test_source_replaced_between_header_and_hash_cannot_forge_snapshot(self):
         replacement = self.root / 'replacement.osm.pbf'
         write_pbf(replacement, self.nodes, self.ways, timestamp='2026-10-13T20:21:12Z')
-        real_hash = launch_extract.hash_file
+        real_hash = osm_extract.hash_file
         changed = False
 
         def replace_source(path):
@@ -171,7 +171,7 @@ class LaunchExtractTest(unittest.TestCase):
                 replacement.replace(self.source)
             return real_hash(path)
 
-        with patch.object(launch_extract, 'hash_file', side_effect=replace_source):
+        with patch.object(osm_extract, 'hash_file', side_effect=replace_source):
             with self.assertRaisesRegex(ValueError, 'timestamp'):
                 self.prepare()
         self.assertTrue(changed)

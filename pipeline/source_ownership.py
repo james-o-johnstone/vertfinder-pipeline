@@ -9,7 +9,7 @@ import sys
 
 import osmium
 from . import process
-from .launch_acquisition import osm_timestamp
+from .osm_acquisition import osm_timestamp
 from .regional_build import _check_disk, hash_file
 
 

@@ -89,7 +89,7 @@ def write_graph_climbs(store, db_path, *, elevation_source=None):
             for child in children:
                 if not child.get('climb', True):
                     continue
-                features = process._way_features_raw(child, latitudes, longitudes, elevations)
+                features = process._way_features(child, latitudes, longitudes, elevations)
                 if not features:
                     continue
                 process._annotate_way_stats(features)
@@ -104,4 +104,4 @@ def write_graph_climbs(store, db_path, *, elevation_source=None):
     if elevation_source is not None:
         from .dataset_metadata import write_metadata
         write_metadata(db_path, [elevation_source])
-    return {'hill_count': hills, 'split_ways': split_count, 'trimmed_ways': trimmed_count, 'segment_features': 0}
+    return {'hill_count': hills, 'split_ways': split_count, 'trimmed_ways': trimmed_count}

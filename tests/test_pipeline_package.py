@@ -20,8 +20,8 @@ class PipelineEntrypointTest(unittest.TestCase):
 
     def test_script_launchers_work_from_another_directory(self):
         with tempfile.TemporaryDirectory() as directory:
-            for script in ('build-regions.py', 'assemble-regions.py', 'acquire-launch-inputs.py',
-                           'prepare-processing-groups.py', 'prepare-launch-extract.py'):
+            for script in ('build-regions.py', 'assemble-regions.py', 'acquire-osm-sources.py',
+                           'prepare-processing-groups.py', 'prepare-osm-extract.py'):
                 with self.subTest(script=script):
                     result = subprocess.run([sys.executable, str(ROOT / 'scripts' / script), '--help'],
                                             cwd=directory, capture_output=True, text=True, timeout=15)

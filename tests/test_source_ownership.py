@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from pipeline import source_ownership
-from tests.test_launch_extract import TIMESTAMP, write_pbf
+from tests.test_osm_extract import TIMESTAMP, write_pbf
 
 
 class OwnershipTest(unittest.TestCase):

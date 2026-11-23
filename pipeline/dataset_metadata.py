@@ -4,7 +4,7 @@ from pathlib import Path
 import sqlite3
 
 CORE_MODEL = 'native-node-v1'
-SOURCES = {'viewfinder', 'copernicus', 'skadi', 'fabdem', 'gedtm30'}
+SOURCES = {'viewfinder', 'copernicus'}
 
 
 def _checked(value):
