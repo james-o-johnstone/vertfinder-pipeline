@@ -64,6 +64,18 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(error.getvalue(), f'ValueError: OSM file not found: {Path(directory) / "absent.osm"}\n')
 
+    def test_tiles_on_a_non_sqlite_database_is_reported_without_a_traceback(self):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            redirect_stdout(StringIO()),
+            redirect_stderr(StringIO()) as error,
+        ):
+            (Path(directory) / 'climbs.db').write_text('not a database')
+            code = cli.main(['tiles', '--output-dir', directory])
+        self.assertEqual(code, 1)
+        self.assertNotIn('Traceback', error.getvalue())
+        self.assertIn('DatabaseError', error.getvalue())
+
     def test_unexpected_errors_print_a_traceback_and_ask_for_a_report(self):
         with (
             patch('vertfinder_pipeline.process.run_tiles', side_effect=KeyError('wayId')),

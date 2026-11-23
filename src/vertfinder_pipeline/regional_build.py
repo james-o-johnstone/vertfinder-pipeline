@@ -3,7 +3,7 @@ import hashlib
 import json
 import os
 import sys
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -58,11 +58,11 @@ def cli_command(*arguments: str) -> list[str]:
     return [sys.executable, '-m', 'vertfinder_pipeline', *arguments]
 
 
-def reject_output_over_checkout(output: Path, inputs: Iterable[Path] = ()) -> None:
+def reject_output_over_checkout(output: Path) -> None:
     if ROOT.is_relative_to(output):
         raise ValueError('Output root cannot contain the working tree')
-    if any(path.resolve().is_relative_to(output) for path in [*SOURCE_FILES, *tracked_files(), *inputs]):
-        raise ValueError('Output root cannot contain tracked, implementation or input files')
+    if any(path.resolve().is_relative_to(output) for path in [*SOURCE_FILES, *tracked_files()]):
+        raise ValueError('Output root cannot contain tracked or implementation files')
 
 
 def load_manifest(manifest: str | Path) -> JsonObject:

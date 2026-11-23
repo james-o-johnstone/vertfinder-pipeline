@@ -20,9 +20,7 @@ from .osm_extract import extract_fingerprint
 from .source_ownership import audit_ownership, ownership_signature
 from .toolchain import ROOT, tracked_files
 from .validation import (
-    DEFAULT_MAX_RSS_GIB,
-    DEFAULT_MIN_FREE_DISK_GIB,
-    is_finite,
+    apply_resource_limits,
     is_identifier,
     is_utc_timestamp,
     nonempty_text,
@@ -51,13 +49,7 @@ def _parse_header(path: Path) -> JsonObject:
     require_version(config, 'Group manifest')
     if not is_utc_timestamp(config['expected_timestamp']):
         raise ValueError('Expected timestamp must be UTC ISO 8601')
-    for name, default, positive in (
-        ('min_free_disk_gib', DEFAULT_MIN_FREE_DISK_GIB, False),
-        ('max_rss_gib', DEFAULT_MAX_RSS_GIB, True),
-    ):
-        value = config.setdefault(name, default)
-        if not is_finite(value) or value < 0 or (positive and value == 0):
-            raise ValueError(f'Invalid {name}')
+    apply_resource_limits(config)
     for name in ('regions_manifest', 'output_root', 'build_output_root', 'output_manifest'):
         candidate = (path.parent / nonempty_text(config[name], name)).absolute()
         if name == 'output_manifest' and (candidate.is_symlink() or (candidate.exists() and not candidate.is_file())):

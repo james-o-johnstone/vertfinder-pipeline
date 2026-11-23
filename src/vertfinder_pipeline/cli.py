@@ -1,6 +1,8 @@
 import argparse
 import json
 import logging
+import sqlite3
+import subprocess
 import sys
 import traceback
 from collections.abc import Callable, Sequence
@@ -8,7 +10,14 @@ from pathlib import Path
 
 from . import process
 
-EXPECTED_ERRORS = (ValueError, RuntimeError, OSError, KeyboardInterrupt)
+EXPECTED_ERRORS = (
+    ValueError,
+    RuntimeError,
+    OSError,
+    KeyboardInterrupt,
+    subprocess.CalledProcessError,
+    sqlite3.Error,
+)
 
 
 def _process(args: argparse.Namespace) -> None:
