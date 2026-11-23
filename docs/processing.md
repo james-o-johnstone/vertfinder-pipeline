@@ -23,7 +23,8 @@ uv run vertfinder-pipeline process --osm-file INPUT --output-dir OUTPUT --elevat
 ```
 
 The selected source and valid-sample coverage are printed during processing.
-The processor deletes and recreates `OUTPUT/climbs.db`. Use the
+The processor builds a new `OUTPUT/climbs.db` beside the old one and replaces it only on
+success. Use the
 [regional build runner](regional-builds.md) for large areas: it runs isolated,
 resource-monitored builds and keeps every attempt.
 
