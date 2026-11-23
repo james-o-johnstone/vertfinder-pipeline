@@ -14,10 +14,11 @@ comparison confounded. Reuse cached source data before downloading or rebuilding
 Full-country builds are not the first quality experiment.
 
 Discover supported commands in that revision. Typical places to inspect are
-`process.py`, `way_chaining.py`, `elevation_sources.py`, `disk_pipeline.py`,
-`regional_build.py`, `regional_artifacts.py` and `tests/`; not every branch has
-all of them. Check available script help and output-path behavior before running.
-Use the documented Python environment.
+`process.py`, `way_chaining.py`, `climb_cores.py`, `elevation_sources.py`,
+`disk_pipeline.py`, `regional_build.py` and `regional_artifacts.py` under
+`src/vertfinder_pipeline/`, plus `tests/`; older revisions keep them in `pipeline/`.
+Check `vertfinder-pipeline COMMAND --help` and output-path behavior before running.
+Run commands through `uv run` so each checkout uses its own locked environment.
 Do not run a default rebuild that deletes a database or replace the active tiles.
 
 Record separately:

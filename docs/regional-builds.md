@@ -125,7 +125,7 @@ contain tracked code, and symlinks within region/attempt paths.
 ## Run and resume
 
 ```bash
-env/bin/python scripts/build-regions.py --manifest regional-inputs/manifest.json
+uv run vertfinder-pipeline build-regions --manifest regional-inputs/manifest.json
 ```
 
 Rerun the same command to resume. The first failed region stops the batch with a

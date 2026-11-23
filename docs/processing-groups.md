@@ -28,8 +28,8 @@ invalid IDs, duplicate/missing members, aliases and overlapping protected roots 
 before preparation. Paths resolve beside the group manifest.
 
 ```bash
-env/bin/python scripts/prepare-processing-groups.py --manifest groups.json
-env/bin/python scripts/build-regions.py --manifest compiled-regions.json
+uv run vertfinder-pipeline prepare-groups --manifest groups.json
+uv run vertfinder-pipeline build-regions --manifest compiled-regions.json
 ```
 
 Multi-input groups use raw `--all-highways` merging, preserving original references
