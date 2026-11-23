@@ -144,19 +144,3 @@ class AcquisitionTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.acquire()
         self.assertEqual(target.read_bytes(), b'keep')
-
-    def test_manifest_cannot_be_overwritten_by_its_own_report(self):
-        self.output.mkdir()
-        manifest = self.output / 'fixture.report.json'
-        config = {
-            'version': 1,
-            'output_root': '.',
-            'expected_timestamp': TIMESTAMP,
-            'min_free_disk_gib': 0,
-            'sources': [self.source],
-        }
-        manifest.write_text(json.dumps(config))
-        before = manifest.read_bytes()
-        with self.assertRaisesRegex(ValueError, '[Mm]anifest'):
-            osm_acquisition.acquire_manifest(manifest)
-        self.assertEqual(manifest.read_bytes(), before)

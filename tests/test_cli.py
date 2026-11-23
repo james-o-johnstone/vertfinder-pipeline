@@ -14,11 +14,7 @@ COMMANDS = (
     'tiles',
     'download-elevation',
     'places',
-    'acquire-sources',
     'prepare-extract',
-    'prepare-groups',
-    'build-regions',
-    'assemble-regions',
 )
 
 

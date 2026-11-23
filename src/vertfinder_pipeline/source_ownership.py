@@ -1,6 +1,3 @@
-import hashlib
-import importlib.metadata
-import json
 import re
 import sqlite3
 import sys
@@ -14,16 +11,6 @@ from . import process
 from .files import check_disk, hash_file, validate_output_paths
 from .models import JsonObject
 from .osm_acquisition import osm_timestamp
-
-
-def ownership_signature() -> str:
-    value = {
-        'code': hash_file(Path(__file__)),
-        'eligibility': hash_file(Path(process.__file__)),
-        'python': sys.version,
-        'osmium': importlib.metadata.version('osmium'),
-    }
-    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
 def audit_ownership(
@@ -45,7 +32,6 @@ def audit_ownership(
     hashes = {str(path): hash_file(path) for path in paths}
     if any(osm_timestamp(path) != expected_timestamp for path in paths):
         raise ValueError('Ownership source timestamp changed')
-    signature = ownership_signature()
     database.parent.mkdir(parents=True, exist_ok=True)
     check_disk(database.parent, min_free_disk_gib)
     pool = osmium.io.ThreadPool(4)
@@ -108,14 +94,13 @@ def audit_ownership(
             counts[groups[number]['id']]['eligible_ways' if kind == 0 else 'referenced_nodes'] = count
     if hashes != {str(path): hash_file(path) for path in paths}:
         raise ValueError('Source changed during ownership audit')
-    if any(osm_timestamp(path) != expected_timestamp for path in paths) or ownership_signature() != signature:
-        raise ValueError('Source timestamp or eligibility code changed during audit')
+    if any(osm_timestamp(path) != expected_timestamp for path in paths):
+        raise ValueError('Source timestamp changed during audit')
     return {
         'status': 'completed',
         'groups': counts,
         'source_hashes': hashes,
         'osm_timestamp': expected_timestamp,
-        'eligibility_signature': signature,
         'database_sha256': hash_file(database),
         'database_bytes': database.stat().st_size,
     }

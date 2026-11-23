@@ -9,9 +9,9 @@ from urllib.parse import urlparse
 import osmium
 import requests
 
-from .files import atomic_json, exclusive_lock, read_json
+from .files import atomic_json, exclusive_lock
 from .models import JsonObject
-from .validation import is_finite, is_identifier, is_utc_timestamp, require_fields, require_version
+from .validation import is_finite, is_identifier, is_utc_timestamp, require_fields
 
 
 def osm_timestamp(path: str | Path) -> str:
@@ -159,32 +159,3 @@ def acquire_source(
         }
         atomic_json(report_path, report)
         return {**report, 'status': 'reused' if reused else 'completed'}
-
-
-def acquire_manifest(path: str | Path) -> list[JsonObject]:
-    path = Path(path).resolve()
-    config = read_json(path)
-    require_fields(
-        config,
-        {'version', 'output_root', 'expected_timestamp', 'sources'},
-        {'min_free_disk_gib'},
-        'acquisition manifest',
-    )
-    require_version(config, 'Acquisition manifest')
-    sources = config['sources']
-    if not isinstance(sources, list) or not sources:
-        raise ValueError('Acquisition sources must be nonempty')
-    for source in sources:
-        _source(source)
-    if len({source['id'] for source in sources}) != len(sources):
-        raise ValueError('Duplicate acquisition source id')
-    output = (path.parent / config['output_root']).resolve()
-    if path.is_relative_to(output):
-        raise ValueError('Acquisition manifest must be outside output root')
-    reports: list[JsonObject] = []
-    for source in sources:
-        print(f'acquire: {source["id"]} ({source["bytes"]:,} bytes)', flush=True)
-        report = acquire_source(source, output, config['expected_timestamp'], config.get('min_free_disk_gib', 30))
-        reports.append(report)
-        print(f'acquire: {source["id"]} {report["status"]} {report["elapsed_seconds"]}s', flush=True)
-    return reports

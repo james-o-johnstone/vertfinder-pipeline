@@ -74,19 +74,6 @@ def check_disk(path: str | Path, min_free_disk_gib: float) -> None:
         raise RuntimeError(f'Insufficient free disk: {free / 1024**3:.1f} GiB; reserve {min_free_disk_gib} GiB')
 
 
-def safe_directory(directory: str | Path, output_root: str | Path) -> Path:
-    path, root = Path(directory), Path(output_root)
-    if not path.is_relative_to(root):
-        raise ValueError(f'Directory escapes output root: {path}')
-    current = root
-    for component in path.relative_to(root).parts:
-        current /= component
-        if current.is_symlink():
-            raise ValueError(f'Symlink in output path: {current}')
-    path.mkdir(parents=True, exist_ok=True)
-    return path
-
-
 @contextmanager
 def exclusive_lock(path: Path, busy_message: str) -> Iterator[TextIO]:
     if path.is_symlink():

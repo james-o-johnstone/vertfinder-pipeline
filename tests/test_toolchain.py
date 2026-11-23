@@ -5,7 +5,7 @@ from contextlib import chdir
 from pathlib import Path
 from unittest.mock import patch
 
-from vertfinder_pipeline import regional_build, toolchain
+from vertfinder_pipeline import toolchain
 
 
 def _script(path: Path, body: str) -> Path:
@@ -36,15 +36,3 @@ class NodeExecutableTest(unittest.TestCase):
     def test_missing_node_is_reported_by_name(self):
         with patch.dict(os.environ, {'PATH': str(self.root)}), self.assertRaisesRegex(RuntimeError, 'node'):
             toolchain.node_executable()
-
-
-class CheckoutTest(unittest.TestCase):
-    def test_regional_commands_explain_that_they_need_a_checkout(self):
-        with tempfile.TemporaryDirectory() as directory:
-            manifest = Path(directory) / 'regions.json'
-            manifest.write_text('{}')
-            with (
-                patch.object(toolchain, 'ROOT', Path(directory)),
-                self.assertRaisesRegex(RuntimeError, 'git checkout'),
-            ):
-                regional_build.load_manifest(manifest)
