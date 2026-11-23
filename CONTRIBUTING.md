@@ -20,7 +20,7 @@ Vertfinder on the next rebuild.
 
 ## Setup
 
-See [Setup in the README](README.md#setup). Run the checks from a git checkout with
+See [Setup in the README](README.md#setup). Run the checks with
 tippecanoe and Node.js installed; CI runs the same three on every pull request:
 
 ```bash

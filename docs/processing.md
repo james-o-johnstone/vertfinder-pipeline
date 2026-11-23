@@ -24,9 +24,8 @@ uv run vertfinder-pipeline process --osm-file INPUT --output-dir OUTPUT --elevat
 
 The selected source and valid-sample coverage are printed during processing.
 The processor builds a new `OUTPUT/climbs.db` beside the old one and replaces it only on
-success. Use the
-[regional build runner](regional-builds.md) for large areas: it runs isolated,
-resource-monitored builds and keeps every attempt.
+success. Use the [workflow](workflow.md) for large areas: it runs disk-backed,
+resource-monitored builds per group and combines them.
 
 ## Climb shape
 
@@ -73,8 +72,8 @@ pavement and never join trails.
 Steps keep the access, indoor/area and hiking-difficulty exclusions above.
 Elevation comes from the selected terrain source; step counts do not infer height.
 
-Changing eligibility rules invalidates any
-[processing-group ownership audit](processing-groups.md); revalidate groups afterwards.
+Eligibility code is part of the [workflow's](workflow.md) ownership-audit code hash, so
+changing the rules reruns the audit on the next build.
 
 ## Climb places
 

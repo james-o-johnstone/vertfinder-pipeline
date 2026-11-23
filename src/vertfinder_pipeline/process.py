@@ -9,7 +9,7 @@ per-way map tiles from that database.
     tippecanoe -o build/gradients.pmtiles -Z10 -z16 --layer=gradients build/gradients-ways.geojson
 
 Elevation tiles are fetched on demand. Prefetch them for an area with
-`vertfinder-pipeline download-elevation --bbox W S E N`. Use `build-regions` for large areas.
+`vertfinder-pipeline download-elevation --bbox W S E N`. Use the Snakemake workflow (docs/workflow.md) for large areas.
 """
 
 import array
