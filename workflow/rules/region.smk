@@ -5,18 +5,20 @@ REGION_STAGES = ("graph", "elevations", "database", "way_geojson", "pmtiles")
 rule graph:
     input:
         osm=lambda w: group_pbf(w.group),
-        audit=ancient("results/ownership.json"),
     output:
         graph=temp(f"{REGION}/graph.sqlite"),
         record=f"{REGION}/stages/graph.json",
     params:
+        snapshot=lambda w: f"--snapshot {GROUPS[w.group]['snapshot']}" if "snapshot" in GROUPS[w.group] else "",
         code=CODE["graph"],
     log:
         "results/logs/{group}/graph.log",
     resources:
         mem_mb=MEM_MB,
     shell:
-        budgeted(f"graph --osm-file {{input.osm:q}} --graph {{output.graph:q}} --min-free-disk-gib {DISK}")
+        budgeted(
+            f"graph --osm-file {{input.osm:q}} {{params.snapshot}} --graph {{output.graph:q}} --min-free-disk-gib {DISK}"
+        )
 
 
 rule elevations:

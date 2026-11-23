@@ -96,6 +96,13 @@ class WorkflowConfigTest(unittest.TestCase):
     def test_url_group_requires_snapshot(self):
         self.assert_rejected(self.config(fetched={'sources': ['remote']}), 'fetched', 'snapshot')
 
+    def test_groups_sharing_a_download_must_agree_on_snapshot(self):
+        config = self.config(
+            west={'sources': ['remote'], 'snapshot': SNAPSHOT},
+            east={'sources': ['remote'], 'snapshot': '2026-10-13T20:21:12Z'},
+        )
+        self.assert_rejected(config, 'remote', 'east', 'west')
+
     def test_unknown_source_reference_names_group(self):
         self.assert_rejected(self.config(broken={'sources': ['missing']}), 'broken', 'missing')
 
@@ -127,6 +134,17 @@ class WorkflowConfigTest(unittest.TestCase):
         graph = result.stdout[result.stdout.index('rule graph:') :]
         graph = graph[: graph.index('\n\n')]
         self.assertIn('mem_mb=6144', graph)
+
+    def test_audit_runs_first_and_gates_merge_not_graph(self):
+        result = self.dry_run(self.config(), '--printshellcmds')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        audit = result.stdout[result.stdout.index('rule audit:') :]
+        self.assertRegex(audit[: audit.index('\n\n')], r'priority: \d+')
+        graph = result.stdout[result.stdout.index('rule graph:') :]
+        graph = graph[: graph.index('\n\n')]
+        self.assertNotIn('ownership.json', graph)
+        merge = result.stdout[result.stdout.index('rule merge:') :]
+        self.assertIn('results/ownership.json', merge[: merge.index('\n\n')])
 
     def test_missing_local_source_fails_before_running(self):
         config = self.config()

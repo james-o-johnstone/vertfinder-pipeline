@@ -6,6 +6,7 @@ rule merge:
     input:
         databases=expand("results/regions/{group}/climbs.db", group=sorted(GROUPS)),
         reports=expand("results/regions/{group}/report.json", group=sorted(GROUPS)),
+        audit="results/ownership.json",
     output:
         merged=temp(f"{COMBINED}/merged.db"),
         staging=temp(f"{COMBINED}/staging.db"),

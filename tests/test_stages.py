@@ -1,8 +1,12 @@
+import hashlib
 import json
 import sqlite3
 import tempfile
+import threading
 import unittest
 from contextlib import closing, redirect_stderr, redirect_stdout
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from io import StringIO
 from pathlib import Path
 
@@ -14,6 +18,12 @@ from vertfinder_pipeline import stages
 from vertfinder_pipeline.files import hash_file
 from vertfinder_pipeline.options import build_options
 from vertfinder_pipeline.regional_artifacts import validate_attempt
+
+
+class QuietHandler(SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
 
 CLIMB_NODES = {1: (51.5, -2.7), 2: (51.5, -2.696), 3: (51.5, -2.692)}
 
@@ -272,6 +282,38 @@ class StagesTest(unittest.TestCase):
         record = json.loads((self.root / 'audit.json').read_text())
         self.assertEqual(record['groups']['first']['osm_timestamp'], TIMESTAMP)
         self.assertIsNone(record['groups']['second']['osm_timestamp'])
+
+    def test_graph_rejects_input_from_another_snapshot_before_building(self):
+        source = write_region(self.root / 'a.osm.pbf')
+        graph = self.root / 'graph.sqlite'
+        with self.assertRaisesRegex(
+            ValueError, f'OSM timestamp {TIMESTAMP} does not match snapshot 2026-10-13T20:21:12Z'
+        ):
+            stages.graph(source, graph, snapshot='2026-10-13T20:21:12Z', min_free_disk_gib=0)
+        self.assertFalse(graph.exists())
+
+    def test_download_from_another_snapshot_names_groups_and_is_not_kept(self):
+        served = self.root / 'served'
+        served.mkdir()
+        body = write_region(served / 'area-261014.osm.pbf').read_bytes()
+        server = ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=str(served)))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        output = self.root / 'area.osm.pbf'
+        with self.assertRaisesRegex(ValueError, 'solo, west: OSM timestamp .* does not match snapshot 2026-10-13'):
+            stages.download(
+                f'http://127.0.0.1:{server.server_port}/area-261014.osm.pbf',
+                len(body),
+                hashlib.md5(body).hexdigest(),
+                output,
+                snapshot='2026-10-13T20:21:12Z',
+                groups=['solo', 'west'],
+                min_free_disk_gib=0,
+            )
+        self.assertFalse(output.exists())
 
 
 class EmptyTileValidationTest(unittest.TestCase):

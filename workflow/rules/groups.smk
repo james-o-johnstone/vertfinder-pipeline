@@ -39,6 +39,7 @@ def _audit_groups():
 
 
 rule audit:
+    priority: 100
     input:
         [group_pbf(group) for group in sorted(GROUPS)],
     output:

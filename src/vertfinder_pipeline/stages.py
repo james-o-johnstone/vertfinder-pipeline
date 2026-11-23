@@ -21,10 +21,30 @@ def _timed(operation: Callable[[], JsonObject]) -> JsonObject:
     return {**result, 'elapsed_seconds': round(time.monotonic() - started, 3)}
 
 
-def download(url: str, bytes_: int, md5: str, output: Path, *, min_free_disk_gib: float) -> JsonObject:
+def _check_snapshot(actual: str | None, snapshot: str | None, label: str) -> None:
+    if snapshot is not None and actual != snapshot:
+        raise ValueError(f'{label}OSM timestamp {actual} does not match snapshot {snapshot}')
+
+
+def download(
+    url: str,
+    bytes_: int,
+    md5: str,
+    output: Path,
+    *,
+    snapshot: str | None = None,
+    groups: Sequence[str] = (),
+    min_free_disk_gib: float,
+) -> JsonObject:
     from .osm_acquisition import acquire_source
 
-    return acquire_source({'url': url, 'bytes': bytes_, 'md5': md5}, output, min_free_disk_gib=min_free_disk_gib)
+    record = acquire_source({'url': url, 'bytes': bytes_, 'md5': md5}, output, min_free_disk_gib=min_free_disk_gib)
+    try:
+        _check_snapshot(record['osm_timestamp'], snapshot, f'{", ".join(groups)}: ' if groups else '')
+    except ValueError:
+        output.unlink()
+        raise
+    return record
 
 
 def group_input(
@@ -56,18 +76,20 @@ def audit(groups: Sequence[JsonObject], database: Path, *, min_free_disk_gib: fl
     return _timed(lambda: audit_ownership(groups, database, min_free_disk_gib))
 
 
-def graph(osm_file: Path, graph_path: Path, *, min_free_disk_gib: float) -> JsonObject:
+def graph(osm_file: Path, graph_path: Path, *, snapshot: str | None = None, min_free_disk_gib: float) -> JsonObject:
     from .disk_chaining import build_chains
     from .disk_graph import GraphStore, extract_graph
     from .osm_acquisition import osm_timestamp_or_none
 
     def run() -> JsonObject:
+        timestamp = osm_timestamp_or_none(osm_file)
+        _check_snapshot(timestamp, snapshot, '')
         graph_path.unlink(missing_ok=True)
         osm: JsonObject = {
             'path': str(osm_file),
             'sha256': hash_file(osm_file),
             'bytes': osm_file.stat().st_size,
-            'osm_timestamp': osm_timestamp_or_none(osm_file),
+            'osm_timestamp': timestamp,
         }
         with GraphStore(
             graph_path, batch_size=BUILD_OPTIONS['graph_batch_size'], min_free_disk_gib=min_free_disk_gib
@@ -262,8 +284,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = command(
         'download',
-        lambda a: download(a.url, a.bytes, a.md5, a.output, min_free_disk_gib=a.min_free_disk_gib),
+        lambda a: download(
+            a.url,
+            a.bytes,
+            a.md5,
+            a.output,
+            snapshot=a.snapshot,
+            groups=a.group,
+            min_free_disk_gib=a.min_free_disk_gib,
+        ),
     )
+    sub.add_argument('--snapshot')
+    sub.add_argument('--group', action='append', default=[])
     sub.add_argument('--url', required=True)
     sub.add_argument('--bytes', type=int, required=True)
     sub.add_argument('--md5', required=True)
@@ -293,8 +325,11 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument('--database', type=Path, required=True)
     disk(sub)
 
-    sub = command('graph', lambda a: graph(a.osm_file, a.graph, min_free_disk_gib=a.min_free_disk_gib))
+    sub = command(
+        'graph', lambda a: graph(a.osm_file, a.graph, snapshot=a.snapshot, min_free_disk_gib=a.min_free_disk_gib)
+    )
     sub.add_argument('--osm-file', type=Path, required=True)
+    sub.add_argument('--snapshot')
     sub.add_argument('--graph', type=Path, required=True)
     disk(sub)
 

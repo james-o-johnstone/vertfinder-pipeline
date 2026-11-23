@@ -21,6 +21,10 @@ def _check_config():
         if "snapshot" not in settings and any("url" in SOURCES[s] for s in settings["sources"]):
             raise ValueError(f"Group {group} has a downloaded source and needs a snapshot")
         settings.setdefault("elevation_source", config["elevation_source"])
+    for source in SOURCES:
+        snapshots = {g: s["snapshot"] for g, s in GROUPS.items() if source in s["sources"] and "snapshot" in s}
+        if len(set(snapshots.values())) > 1:
+            raise ValueError(f"Source {source} is used by groups with different snapshots: {', '.join(sorted(snapshots))}")
 
 
 _check_config()
@@ -48,6 +52,14 @@ def group_pbf(group):
     if group in INPUT_GROUPS:
         return f"results/groups/{group}/input.osm.pbf"
     return source_pbf(GROUPS[group]["sources"][0])
+
+
+def source_groups(source):
+    return sorted(g for g, settings in GROUPS.items() if source in settings["sources"])
+
+
+def source_snapshot(source):
+    return next((GROUPS[g]["snapshot"] for g in source_groups(source) if "snapshot" in GROUPS[g]), None)
 
 
 def raw_sources():
