@@ -10,7 +10,7 @@ from typing import Literal
 import rasterio
 import requests
 
-from .elevation_sources import CopernicusSampler, _TileStore
+from .elevation_sources import CopernicusSampler, TileStore
 from .models import Bounds
 
 VIEWFINDER_CACHE_DIR = Path('viewfinder_tiles')
@@ -139,7 +139,7 @@ def download_tile(path: str | Path) -> bool:
     return True
 
 
-class ViewfinderStore(_TileStore):
+class ViewfinderStore(TileStore):
     source_name = 'Viewfinder'
 
     def path_for(self, lat: int, lon: int) -> Path:

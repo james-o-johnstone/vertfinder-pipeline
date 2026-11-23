@@ -7,7 +7,7 @@ from unittest.mock import patch
 from tests.osm_fixtures import Collector
 from tests.test_coverage_geometry import rectangle
 from tests.test_osm_extract import TIMESTAMP, write_pbf
-from vertfinder_pipeline import osm_extract, regional_build
+from vertfinder_pipeline import files, osm_extract
 
 
 class RawSourceMergeTest(unittest.TestCase):
@@ -87,7 +87,7 @@ class RawSourceMergeTest(unittest.TestCase):
         self.assertFalse(self.output.exists())
 
     def test_recipe_edit_during_extraction_cannot_promote_output(self):
-        original = regional_build.hash_file
+        original = files.hash_file
         source_reads = 0
         changed = False
 

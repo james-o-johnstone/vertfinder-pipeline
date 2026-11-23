@@ -8,8 +8,9 @@ from unittest.mock import patch
 
 from tests.test_coverage_geometry import rectangle
 from tests.test_osm_extract import TIMESTAMP, write_pbf
-from vertfinder_pipeline import processing_groups, regional_build
-from vertfinder_pipeline.regional_build import load_manifest, read_json
+from vertfinder_pipeline import files, processing_groups
+from vertfinder_pipeline.files import read_json
+from vertfinder_pipeline.regional_build import load_manifest
 
 
 class ProcessingGroupsTest(unittest.TestCase):
@@ -89,6 +90,7 @@ class ProcessingGroupsTest(unittest.TestCase):
         self.assertEqual(regions['single']['osm_file'], str(self.root / 'c.osm.pbf'))
         self.assertEqual(regions['single']['coverage'], str(self.root / 'coverage.json'))
         self.assertEqual(compiled['max_rss_gib'], 6)
+        self.assertEqual({region['provider'] for region in compiled['regions']}, {'fixture'})
         self.assertEqual(result['status'], 'completed')
         again = self.prepare()
         self.assertEqual(again['groups']['joint']['status'], 'reused')
@@ -237,7 +239,7 @@ class ProcessingGroupsTest(unittest.TestCase):
     def test_recipe_edit_after_audit_blocks_publication(self):
         self.prepare()
         before = (self.root / 'compiled.json').read_bytes()
-        original_hash = regional_build.hash_file
+        original_hash = files.hash_file
         original_audit = processing_groups._audit
         changed = False
 

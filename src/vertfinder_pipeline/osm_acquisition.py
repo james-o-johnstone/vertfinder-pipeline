@@ -1,4 +1,3 @@
-import fcntl
 import hashlib
 import re
 import shutil
@@ -10,8 +9,9 @@ from urllib.parse import urlparse
 import osmium
 import requests
 
+from .files import atomic_json, exclusive_lock, read_json
 from .models import JsonObject
-from .regional_build import _fields, _finite, atomic_json, read_json
+from .validation import is_finite, is_identifier, is_utc_timestamp, require_fields, require_version
 
 
 def osm_timestamp(path: str | Path) -> str:
@@ -28,8 +28,8 @@ def osm_timestamp(path: str | Path) -> str:
 
 
 def _source(source: Any) -> None:
-    _fields(source, {'id', 'url', 'bytes', 'md5'}, set(), 'acquisition source')
-    if not isinstance(source['id'], str) or not re.fullmatch(r'[a-z0-9][a-z0-9_-]*', source['id']):
+    require_fields(source, {'id', 'url', 'bytes', 'md5'}, set(), 'acquisition source')
+    if not is_identifier(source['id']):
         raise ValueError('Invalid source id')
     if type(source['bytes']) is not int or source['bytes'] <= 0:
         raise ValueError('Source bytes must be a positive integer')
@@ -77,11 +77,9 @@ def acquire_source(
     session: requests.Session | None = None,
 ) -> JsonObject:
     _source(source)
-    if not isinstance(expected_timestamp, str) or not re.fullmatch(
-        r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', expected_timestamp
-    ):
+    if not is_utc_timestamp(expected_timestamp):
         raise ValueError('Expected timestamp must be UTC ISO 8601')
-    if not _finite(min_free_disk_gib) or min_free_disk_gib < 0:
+    if not is_finite(min_free_disk_gib) or min_free_disk_gib < 0:
         raise ValueError('Disk reserve must be finite and nonnegative')
     root = Path(output_root).absolute()
     if root.is_symlink():
@@ -94,11 +92,7 @@ def acquire_source(
     for path in (output, partial, report_path, lock_path):
         if path.is_symlink() or (path.exists() and (not path.is_file() or path.stat().st_nlink != 1)):
             raise ValueError(f'Acquisition output must be a regular unaliased file: {path}')
-    with lock_path.open('a') as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as error:
-            raise RuntimeError('Another acquisition is active') from error
+    with exclusive_lock(lock_path, 'Another acquisition is active'):
         started = time.monotonic()
         reused = output.exists()
         if reused:
@@ -170,14 +164,13 @@ def acquire_source(
 def acquire_manifest(path: str | Path) -> list[JsonObject]:
     path = Path(path).resolve()
     config = read_json(path)
-    _fields(
+    require_fields(
         config,
         {'version', 'output_root', 'expected_timestamp', 'sources'},
         {'min_free_disk_gib'},
         'acquisition manifest',
     )
-    if type(config['version']) is not int or config['version'] != 1:
-        raise ValueError('Acquisition manifest version must be 1')
+    require_version(config, 'Acquisition manifest')
     sources = config['sources']
     if not isinstance(sources, list) or not sources:
         raise ValueError('Acquisition sources must be nonempty')

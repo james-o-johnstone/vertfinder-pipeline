@@ -5,41 +5,26 @@ from shapely.geometry import mapping, shape
 from shapely.geometry.base import BaseGeometry
 
 from .models import JsonObject
-from .regional_build import _finite, validate_coverage
+from .validation import is_finite, validate_coverage
 
 
 class Geometry:
-    _geometry: BaseGeometry | None
+    geometry: BaseGeometry
 
     def __init__(self, value: JsonObject) -> None:
         if value.get('type') == 'Feature':
             value = value['geometry']
         if value.get('type') in ('Polygon', 'MultiPolygon'):
             validate_coverage(value)
-        self._geometry = shape(value)
-        if not self._geometry.is_valid:
+        self.geometry = shape(value)
+        if not self.geometry.is_valid:
             raise ValueError('Invalid geometry')
 
     @classmethod
     def _result(cls, geometry: BaseGeometry) -> Self:
         result = cls.__new__(cls)
-        result._geometry = geometry
+        result.geometry = geometry
         return result
-
-    def close(self) -> None:
-        self._geometry = None
-
-    def __enter__(self) -> Self:
-        return self
-
-    def __exit__(self, *args: object) -> None:
-        self.close()
-
-    @property
-    def geometry(self) -> BaseGeometry:
-        if self._geometry is None:
-            raise ValueError('Geometry is closed')
-        return self._geometry
 
     def json(self) -> JsonObject:
         value: JsonObject = json.loads(json.dumps(mapping(self.geometry), allow_nan=False))
@@ -61,7 +46,7 @@ class Geometry:
         return self._result(self.geometry.difference(other.geometry))
 
     def buffer(self, distance: float) -> Self:
-        if not _finite(distance) or distance < 0:
+        if not is_finite(distance) or distance < 0:
             raise ValueError('Context distance must be finite and nonnegative')
         return self._result(self.geometry.buffer(distance, quad_segs=8))
 
@@ -94,14 +79,9 @@ def parse_poly(text: str) -> JsonObject:
     if not ended or not any(not excluded for excluded, _ in sections) or any(line.strip() for line in lines):
         raise ValueError('Incomplete provider polygon')
     result = Geometry({'type': 'GeometryCollection', 'geometries': []})
-    try:
-        for excluded, value in sections:
-            with Geometry(value) as part:
-                merged = result.difference(part) if excluded else result.union(part)
-            result.close()
-            result = merged
-        if result.is_empty():
-            raise ValueError('Empty provider polygon')
-        return result.json()
-    finally:
-        result.close()
+    for excluded, value in sections:
+        part = Geometry(value)
+        result = result.difference(part) if excluded else result.union(part)
+    if result.is_empty():
+        raise ValueError('Empty provider polygon')
+    return result.json()

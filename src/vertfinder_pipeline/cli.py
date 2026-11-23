@@ -1,10 +1,14 @@
 import argparse
 import json
+import logging
 import sys
+import traceback
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from . import process
+
+EXPECTED_ERRORS = (ValueError, RuntimeError, OSError, KeyboardInterrupt)
 
 
 def _process(args: argparse.Namespace) -> None:
@@ -74,23 +78,26 @@ def _prepare_groups(args: argparse.Namespace) -> None:
 
 
 def _build_regions(args: argparse.Namespace) -> None:
-    from .regional_build import _interrupt_handlers, read_json, run_manifest, run_worker
+    from .attempts import interrupt_handlers
+    from .files import read_json
+    from .regional_build import run_manifest, run_worker
 
     if args.worker:
         request = read_json(args.worker)
-        with _interrupt_handlers():
+        with interrupt_handlers():
             run_worker(request['config'], request['region'], Path(request['attempt']))
     else:
         print(json.dumps(run_manifest(args.manifest), indent=2))
 
 
 def _assemble_regions(args: argparse.Namespace) -> None:
+    from .attempts import interrupt_handlers
+    from .files import read_json
     from .regional_assembly import run_assembly, run_assembly_worker
-    from .regional_build import _interrupt_handlers, read_json
 
     if args.worker:
         request = read_json(args.worker)
-        with _interrupt_handlers():
+        with interrupt_handlers():
             run_assembly_worker(request['config'], Path(request['attempt']))
     else:
         print(json.dumps(run_assembly(args.manifest), indent=2))
@@ -122,6 +129,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog='vertfinder-pipeline', description='Find running climbs in OpenStreetMap and elevation data.'
     )
+    parser.add_argument('--debug', action='store_true', help='Print full tracebacks for errors')
     commands = parser.add_subparsers(dest='command', required=True, metavar='COMMAND')
 
     def command(name: str, handler: Callable[[argparse.Namespace], None], help: str) -> argparse.ArgumentParser:
@@ -143,9 +151,9 @@ def build_parser() -> argparse.ArgumentParser:
     find.add_argument(
         '--min-prominence',
         type=float,
-        default=5.0,
+        default=process.DEFAULT_MIN_PROMINENCE_M,
         metavar='M',
-        help='Elevation change in metres that makes a reversal a new climb/descent (default: 5.0)',
+        help='Elevation change in metres that makes a reversal a new climb/descent (default: %(default)s)',
     )
 
     tiles = command('tiles', _tiles, 'Write gradients-ways.geojson from climbs.db for tippecanoe')
@@ -191,9 +199,15 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    logging.basicConfig(level=logging.WARNING, format='%(levelname)s: %(message)s', stream=sys.stderr)
     try:
         args.handler(args)
     except (Exception, KeyboardInterrupt) as error:
-        print(f'{type(error).__name__}: {error}', file=sys.stderr)
+        if args.debug or not isinstance(error, EXPECTED_ERRORS):
+            traceback.print_exc()
+            if not args.debug:
+                print('This looks like a bug; please report it with the traceback above.', file=sys.stderr)
+        else:
+            print(f'{type(error).__name__}: {error}', file=sys.stderr)
         return 1
     return 0

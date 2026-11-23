@@ -23,6 +23,8 @@ Tests need a git checkout, tippecanoe and Node.js 22 (`.tool-versions`).
 ## Layout
 - Package: `src/vertfinder_pipeline/`; CLI subcommands in `cli.py`; shared types in `models.py`
 - Regional builds: `regional_build.py`, `regional_resume.py`, `regional_assembly.py`, `processing_groups.py`
+- Build attempts (supervision, reports, reuse pointers): `attempts.py`; checkout and tool versions: `toolchain.py`
+- Shared helpers: `files.py` (JSON, hashing, locks, disk checks), `validation.py` (manifest fields)
 - Test OSM inputs: build them with `tests/osm_fixtures.py`, never real extracts
 
 ## Key Conventions

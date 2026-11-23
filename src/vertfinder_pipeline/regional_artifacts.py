@@ -8,12 +8,14 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from . import process
+from .files import hash_file
 from .gap_model import gap_dist
 from .models import JsonObject
-from .regional_build import PACKAGE, _finite, hash_file
+from .toolchain import PACKAGE, node_executable
+from .validation import is_finite
 
 
-def _database(database: str | Path) -> sqlite3.Connection:
+def open_readonly_database(database: str | Path) -> sqlite3.Connection:
     path = Path(database).resolve()
     if not path.is_file():
         raise ValueError(f'Database missing: {path}')
@@ -27,7 +29,7 @@ def _coordinates(line: object) -> None:
         if (
             not isinstance(position, list)
             or len(position) != 2
-            or not all(_finite(value) for value in position)
+            or not all(is_finite(value) for value in position)
             or not -180 <= position[0] <= 180
             or not -90 <= position[1] <= 90
         ):
@@ -36,7 +38,7 @@ def _coordinates(line: object) -> None:
 
 def validate_database(path: str | Path) -> dict[str, int]:
     try:
-        with closing(_database(path)) as db:
+        with closing(open_readonly_database(path)) as db:
             if db.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
                 raise ValueError('SQLite integrity check failed')
             for query in (
@@ -70,7 +72,7 @@ def validate_database(path: str | Path) -> dict[str, int]:
                 if (
                     not isinstance(identifier, str)
                     or not identifier
-                    or not all(_finite(value) for value in (distance, gradient, lat, lon, gap_distance))
+                    or not all(is_finite(value) for value in (distance, gradient, lat, lon, gap_distance))
                     or not -90 <= lat <= 90
                     or not -180 <= lon <= 180
                     or pavement not in (0, 1)
@@ -91,12 +93,12 @@ def validate_database(path: str | Path) -> dict[str, int]:
                 grad_dist: list[tuple[float, float]] = []
                 for segment in segments:
                     _coordinates(segment['coords'])
-                    if not _finite(segment['gradient']):
+                    if not is_finite(segment['gradient']):
                         raise ValueError('Invalid segment gradient')
-                    grad_dist.append((segment['gradient'], process._segment_dist(segment['coords'])))
+                    grad_dist.append((segment['gradient'], process.segment_dist(segment['coords'])))
                 if (
                     abs(round(sum(dist for _, dist in grad_dist), 1) - distance) > 0.01
-                    or abs(round(process._bucketed_avg_grad(grad_dist), 2) - gradient) > 0.001
+                    or abs(round(process.bucketed_avg_grad(grad_dist), 2) - gradient) > 0.001
                     or abs(round(gap_dist(grad_dist), 1) - gap_distance) > 0.01
                 ):
                     raise ValueError(f'Geometry/statistics disagree: {identifier}')
@@ -186,7 +188,7 @@ def _feature_hash(feature: object) -> str:
 
 def validate_way_geojson(path: str | Path, database: str | Path) -> dict[str, int]:
     try:
-        with closing(_database(database)) as db:
+        with closing(open_readonly_database(database)) as db:
             db.execute('CREATE TEMP TABLE expected_features (digest TEXT PRIMARY KEY, remaining INTEGER)')
             for identifier, highway, distance, gradient, pavement, steps, gap_distance, geometry in db.execute(
                 """SELECT c.way_id,c.highway,c.dist_m,c.avg_grad,c.pavement,c.has_steps,c.gap_dist_m,g.geometry
@@ -252,7 +254,7 @@ def validate_attempt(attempt_dir: str | Path, report: JsonObject) -> JsonObject:
             raise ValueError('Empty attempt must not contain PMTiles')
     else:
         checked = subprocess.run(
-            ['node', str(PACKAGE / 'validate_pmtiles.mjs'), str(attempt / 'gradients.pmtiles')],
+            [str(node_executable()), str(PACKAGE / 'validate_pmtiles.mjs'), str(attempt / 'gradients.pmtiles')],
             capture_output=True,
             text=True,
         )

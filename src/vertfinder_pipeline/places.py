@@ -5,6 +5,7 @@ only needs the climbs table and OSM extracts covering it."""
 import math
 import sqlite3
 from collections.abc import Iterable, Sequence
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -147,8 +148,8 @@ def haversine_m(lat1: float, lon1: float, lat2: Float64Array, lon2: Float64Array
 
 
 def annotate_places(db_path: str | Path, osm_files: Iterable[str | Path]) -> tuple[int, int]:
-    db = sqlite3.connect(db_path)
-    rows = db.execute('SELECT way_id, lat, lon FROM climbs ORDER BY rowid').fetchall()
+    with closing(sqlite3.connect(db_path)) as db:
+        rows = db.execute('SELECT way_id, lat, lon FROM climbs ORDER BY rowid').fetchall()
     way_ids = {base_way_id(r[0]) for r in rows}
     lats = [r[1] for r in rows]
     lons = [r[2] for r in rows]
@@ -163,15 +164,6 @@ def annotate_places(db_path: str | Path, osm_files: Iterable[str | Path]) -> tup
         collector.apply_file(str(osm_file), locations=True, filters=filters)
     localities = nearest_localities(lats, lons, collector.places)
 
-    db.execute('DROP TABLE IF EXISTS climb_places')
-    db.execute("""
-        CREATE TABLE climb_places (
-            way_id   TEXT PRIMARY KEY,
-            locality TEXT,
-            area     TEXT,
-            route    TEXT
-        )
-    """)
     records: list[tuple[Any, ...]] = []
     for i, (way_id, _, _) in enumerate(rows):
         area = collector.areas.get(i)
@@ -179,7 +171,15 @@ def annotate_places(db_path: str | Path, osm_files: Iterable[str | Path]) -> tup
         record = (way_id, localities[i], area and area[1], route and route[1])
         if any(record[1:]):
             records.append(record)
-    db.executemany('INSERT INTO climb_places VALUES (?,?,?,?)', records)
-    db.commit()
-    db.close()
+    with closing(sqlite3.connect(db_path)) as db, db:
+        db.execute('DROP TABLE IF EXISTS climb_places')
+        db.execute("""
+            CREATE TABLE climb_places (
+                way_id   TEXT PRIMARY KEY,
+                locality TEXT,
+                area     TEXT,
+                route    TEXT
+            )
+        """)
+        db.executemany('INSERT INTO climb_places VALUES (?,?,?,?)', records)
     return len(rows), len(records)

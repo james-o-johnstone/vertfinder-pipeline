@@ -48,7 +48,7 @@ class CopernicusSamplingTest(unittest.TestCase):
         first = write_tile(self.cache, lat=50)
         second = write_tile(self.cache, lat=51)
         third = write_tile(self.cache, lat=52)
-        store = sources._TileStore(self.cache, cache_bytes=32)
+        store = sources.TileStore(self.cache, cache_bytes=32)
         store.band_for(first)
         store.band_for(second)
         store.band_for(first)
@@ -62,7 +62,7 @@ class CopernicusSamplingTest(unittest.TestCase):
 
     def test_tile_larger_than_budget_is_sampled_without_retention(self):
         path = write_tile(self.cache)
-        store = sources._TileStore(self.cache, cache_bytes=8)
+        store = sources.TileStore(self.cache, cache_bytes=8)
         np.testing.assert_array_equal(store.band_for(path), [[0, 10], [20, 30]])
         path.unlink()
         with self.assertRaises(rasterio.errors.RasterioIOError):

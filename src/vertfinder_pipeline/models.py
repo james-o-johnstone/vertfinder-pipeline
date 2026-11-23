@@ -14,7 +14,7 @@ type Float64Array = npt.NDArray[np.float64]
 type Float32Array = npt.NDArray[np.float32]
 type BoolArray = npt.NDArray[np.bool_]
 type IntArray = npt.NDArray[np.intp]
-type Bounds = tuple[float, float, float, float]
+type Bounds = tuple[float, float, float, float]  # (west, south, east, north) in WGS84 degrees
 
 
 class TagLookup(Protocol):

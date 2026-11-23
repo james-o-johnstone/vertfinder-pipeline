@@ -10,6 +10,7 @@ from unittest.mock import patch
 from tests.osm_fixtures import write_osm
 from tests.test_disk_pipeline import database_rows
 from tests.test_elevation_sources import write_tile
+from vertfinder_pipeline import files, toolchain
 from vertfinder_pipeline import regional_build as rb
 from vertfinder_pipeline.disk_chaining import build_chains
 from vertfinder_pipeline.disk_graph import GraphStore, extract_graph
@@ -45,17 +46,17 @@ class ResumeFixture(unittest.TestCase):
             'status': 'failed',
             'stage': 'elevations',
             'region': self.region,
-            'inputs': {'osm': {'sha256': rb.hash_file(self.osm)}},
+            'inputs': {'osm': {'sha256': files.hash_file(self.osm)}},
             'options': rb.BUILD_OPTIONS,
-            'versions': rb.tool_versions(),
+            'versions': toolchain.tool_versions(),
             'timings_seconds': {'extract': 1, 'join': 2},
             **counts,
         }
         from vertfinder_pipeline.regional_resume import sampling_signature
 
         self.report['sampling_signature'] = sampling_signature()
-        rb.atomic_json(self.attempt / 'report.json', self.report)
-        rb.atomic_json(self.attempt / 'worker-input.json', {'region': self.region})
+        files.atomic_json(self.attempt / 'report.json', self.report)
+        files.atomic_json(self.attempt / 'worker-input.json', {'region': self.region})
         self.checkpoint = self.root / 'checkpoint.json'
 
     def capture(self):
@@ -76,11 +77,11 @@ class CheckpointTest(ResumeFixture):
         from vertfinder_pipeline.regional_resume import validate_checkpoint
 
         self.capture()
-        record = rb.read_json(self.checkpoint)
+        record = files.read_json(self.checkpoint)
         self.report.pop('sampling_signature')
-        rb.atomic_json(self.attempt / 'report.json', self.report)
-        record['report_sha256'] = rb.hash_file(self.attempt / 'report.json')
-        rb.atomic_json(self.checkpoint, record)
+        files.atomic_json(self.attempt / 'report.json', self.report)
+        record['report_sha256'] = files.hash_file(self.attempt / 'report.json')
+        files.atomic_json(self.checkpoint, record)
         with self.assertRaisesRegex(ValueError, 'original sampling'):
             validate_checkpoint(self.checkpoint, self.region)
 
@@ -89,7 +90,7 @@ class CheckpointTest(ResumeFixture):
         from vertfinder_pipeline.regional_resume import validate_checkpoint
 
         self.capture()
-        original_band = elevation_sources._TileStore.band_for
+        original_band = elevation_sources.TileStore.band_for
         original_sample = elevation_sources.CopernicusSampler.sample
 
         def changed_band(store, path):
@@ -99,7 +100,7 @@ class CheckpointTest(ResumeFixture):
             return original_sample(sampler, lat, lon) + 1
 
         for owner, name, changed in (
-            (elevation_sources._TileStore, 'band_for', changed_band),
+            (elevation_sources.TileStore, 'band_for', changed_band),
             (elevation_sources.CopernicusSampler, 'sample', changed_sample),
         ):
             with self.subTest(method=name), patch.object(owner, name, changed):
@@ -110,8 +111,8 @@ class CheckpointTest(ResumeFixture):
         from vertfinder_pipeline.regional_resume import validate_checkpoint
 
         resumed_region = {**self.region, 'resume_from': str(self.root / 'earlier-checkpoint.json')}
-        rb.atomic_json(self.attempt / 'report.json', {**self.report, 'region': resumed_region})
-        rb.atomic_json(self.attempt / 'worker-input.json', {'region': resumed_region})
+        files.atomic_json(self.attempt / 'report.json', {**self.report, 'region': resumed_region})
+        files.atomic_json(self.attempt / 'worker-input.json', {'region': resumed_region})
         self.capture()
         record, _ = validate_checkpoint(self.checkpoint, {**self.region, 'resume_from': str(self.checkpoint)})
         self.assertEqual(record['valid_elevation_nodes'], 1)
@@ -120,7 +121,7 @@ class CheckpointTest(ResumeFixture):
         from vertfinder_pipeline.regional_resume import restore_checkpoint
 
         self.capture()
-        original = rb.hash_file(self.attempt / 'graph.sqlite')
+        original = files.hash_file(self.attempt / 'graph.sqlite')
         result = restore_checkpoint(self.checkpoint, self.region, self.root / 'restored.sqlite', min_free_disk_gib=0)
         with closing(sqlite3.connect(self.root / 'restored.sqlite')) as db:
             self.assertEqual(
@@ -128,7 +129,7 @@ class CheckpointTest(ResumeFixture):
             )
             db.execute('UPDATE nodes SET elevation=100 WHERE id=2')
             db.commit()
-        self.assertEqual(rb.hash_file(self.attempt / 'graph.sqlite'), original)
+        self.assertEqual(files.hash_file(self.attempt / 'graph.sqlite'), original)
         self.assertEqual(result['input_ways'], 1)
         self.assertEqual(result['joined_ways'], 1)
         self.assertEqual(result['reused_elevation_nodes_at_checkpoint'], 1)
@@ -140,10 +141,10 @@ class CheckpointTest(ResumeFixture):
         with closing(sqlite3.connect(self.attempt / 'graph.sqlite')) as db:
             db.execute('UPDATE nodes SET elevation=50 WHERE id=1')
             db.commit()
-        original = rb.hash_file(self.attempt / 'graph.sqlite')
+        original = files.hash_file(self.attempt / 'graph.sqlite')
         with self.assertRaisesRegex(ValueError, 'graph.*digest|graph.*hash'):
             restore_checkpoint(self.checkpoint, self.region, self.root / 'restored.sqlite', min_free_disk_gib=0)
-        self.assertEqual(rb.hash_file(self.attempt / 'graph.sqlite'), original)
+        self.assertEqual(files.hash_file(self.attempt / 'graph.sqlite'), original)
 
     def test_rejects_report_input_source_math_and_option_mismatches(self):
         from vertfinder_pipeline.regional_resume import validate_checkpoint
@@ -159,7 +160,7 @@ class CheckpointTest(ResumeFixture):
         ):
             record = json.loads(baseline)
             record[field] = value
-            rb.atomic_json(self.checkpoint, record)
+            files.atomic_json(self.checkpoint, record)
             with self.subTest(field=field), self.assertRaises(ValueError):
                 validate_checkpoint(self.checkpoint, self.region)
         self.checkpoint.write_bytes(baseline)
@@ -173,7 +174,7 @@ class CheckpointTest(ResumeFixture):
             {'timings_seconds': {'extract': 1}},
             {'options': {**rb.BUILD_OPTIONS, 'min_dist_m': 201}},
         ):
-            rb.atomic_json(self.attempt / 'report.json', {**self.report, **change})
+            files.atomic_json(self.attempt / 'report.json', {**self.report, **change})
             with self.subTest(change=change), self.assertRaises(ValueError):
                 self.capture()
 
@@ -197,7 +198,7 @@ class WorkerContinuationTest(ResumeFixture):
             db.execute('UPDATE nodes SET elevation=? WHERE id=1', (first_height,))
             db.commit()
         self.capture()
-        original = rb.hash_file(self.attempt / 'graph.sqlite')
+        original = files.hash_file(self.attempt / 'graph.sqlite')
         region = {**self.region, 'resume_from': str(self.checkpoint)}
         config = {
             'version': 1,
@@ -219,7 +220,7 @@ class WorkerContinuationTest(ResumeFixture):
         self.assertEqual(report['reused_elevation_nodes'], 1)
         self.assertEqual(report['sampled_elevation_nodes'], 2)
         self.assertEqual(report['resumed_timings_seconds'], {'extract': 1, 'join': 2})
-        self.assertEqual(rb.hash_file(self.attempt / 'graph.sqlite'), original)
+        self.assertEqual(files.hash_file(self.attempt / 'graph.sqlite'), original)
         fresh = self.root / 'fresh'
         fresh.mkdir()
         with redirect_stdout(StringIO()):

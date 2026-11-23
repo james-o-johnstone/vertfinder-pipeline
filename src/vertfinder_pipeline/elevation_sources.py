@@ -27,7 +27,7 @@ class ElevationCoverageError(RuntimeError):
     pass
 
 
-def _tile_path(cache_dir: str | Path, lat: int, lon: int) -> Path:
+def copernicus_tile_path(cache_dir: str | Path, lat: int, lon: int) -> Path:
     lat_name = f'N{lat:02d}' if lat >= 0 else f'S{-lat:02d}'
     lon_name = f'E{lon:03d}' if lon >= 0 else f'W{-lon:03d}'
     return Path(cache_dir) / f'Copernicus_DSM_COG_10_{lat_name}_00_{lon_name}_00_DEM.tif'
@@ -97,7 +97,7 @@ def download_copernicus_tiles(bounds: Bounds, cache_dir: str | Path = COPERNICUS
     # GLO-30 centres start at (west, north), so edge kernels can need southern/eastern cells.
     for lat in range(max(-90, math.floor(south - _LATITUDE_PIXEL_DEG)), math.ceil(north)):
         for lon in range(math.floor(west), min(180, math.ceil(east + _MAX_LONGITUDE_PIXEL_DEG))):
-            path = _tile_path(cache_dir, lat, lon)
+            path = copernicus_tile_path(cache_dir, lat, lon)
             if _download_tile(path):
                 downloaded.append(path)
             else:
@@ -106,7 +106,7 @@ def download_copernicus_tiles(bounds: Bounds, cache_dir: str | Path = COPERNICUS
     return downloaded
 
 
-class _TileStore:
+class TileStore:
     source_name = 'Copernicus'
 
     def __init__(self, cache_dir: str | Path, *, cache_bytes: int = 128 * 1024**2) -> None:
@@ -122,7 +122,7 @@ class _TileStore:
         self.used_tiles: dict[str, str] = {}
 
     def path_for(self, lat: int, lon: int) -> Path:
-        return _tile_path(self.cache_dir, lat, lon)
+        return copernicus_tile_path(self.cache_dir, lat, lon)
 
     def download(self, path: Path) -> bool:
         return _download_tile(path)
@@ -268,7 +268,7 @@ class _TileStore:
         return total
 
 
-def _sample_copernicus(node_lat: Floats, node_lon: Floats, store: _TileStore) -> Float32Array:
+def sample_tiles(node_lat: Floats, node_lon: Floats, store: TileStore) -> Float32Array:
     latitudes = np.asarray(node_lat, dtype=np.float64)
     longitudes = np.asarray(node_lon, dtype=np.float64)
     if (
@@ -295,12 +295,12 @@ def _sample_copernicus(node_lat: Floats, node_lon: Floats, store: _TileStore) ->
 
 class CopernicusSampler:
     def __init__(self, cache_dir: str | Path = COPERNICUS_CACHE_DIR, *, cache_bytes: int = 128 * 1024**2) -> None:
-        self.store = _TileStore(cache_dir, cache_bytes=cache_bytes)
+        self.store = TileStore(cache_dir, cache_bytes=cache_bytes)
 
     def sample(self, latitudes: Floats, longitudes: Floats) -> Float32Array:
         previous = self.store.fallbacks
         with rasterio.Env(GDAL_CACHEMAX=64 * 1024**2):
-            heights = _sample_copernicus(latitudes, longitudes, self.store)
+            heights = sample_tiles(latitudes, longitudes, self.store)
         if self.store.fallbacks != previous:
             logger.warning(
                 '%s boundary nearest-sample fallback: %s samples',

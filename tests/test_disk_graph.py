@@ -69,7 +69,7 @@ class DiskExtractionTest(unittest.TestCase):
         _, ways, _ = self.extract(
             {1: (50, -5), 2: (60, -5), 3: (50, -4.998), 4: (50, -4.997)},
             [{'id': 10, 'nodes': [1, 2, 3, 4], 'tags': {'highway': 'path'}}],
-            bbox=(49, -6, 51, -4),
+            bbox=(-6, 49, -4, 51),
         )
         self.assertEqual([(p['source_start'], p['source_end']) for p in ways[0]['source_parts']], [(2, 3)])
 
