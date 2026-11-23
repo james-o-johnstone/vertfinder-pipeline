@@ -1,9 +1,5 @@
 import math
-import re
-from typing import TypeGuard, cast
-
-_IDENTIFIER = re.compile(r'[a-z0-9][a-z0-9_-]*')
-_UTC_TIMESTAMP = re.compile(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ')
+from typing import cast
 
 
 def require_fields(value: object, required: set[str], optional: set[str], label: str) -> None:
@@ -13,14 +9,6 @@ def require_fields(value: object, required: set[str], optional: set[str], label:
 
 def is_finite(value: object) -> bool:
     return type(value) in (float, int) and math.isfinite(cast(float, value))
-
-
-def is_identifier(value: object) -> TypeGuard[str]:
-    return isinstance(value, str) and _IDENTIFIER.fullmatch(value) is not None
-
-
-def is_utc_timestamp(value: object) -> TypeGuard[str]:
-    return isinstance(value, str) and _UTC_TIMESTAMP.fullmatch(value) is not None
 
 
 def validate_coverage(value: object) -> None:
