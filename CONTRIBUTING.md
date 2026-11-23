@@ -20,11 +20,16 @@ Vertfinder on the next rebuild.
 
 ## Setup
 
-See [Setup in the README](README.md#setup). Run the tests from a git checkout:
+See [Setup in the README](README.md#setup). Run the checks from a git checkout with
+tippecanoe and Node.js installed; CI runs the same three on every pull request:
 
 ```bash
-env/bin/python -m unittest discover -s tests -p 'test_*.py'
+uv run pytest
+uv run ruff check . && uv run ruff format --check .
+uv run mypy
 ```
+
+`uvx pre-commit install` runs them before each commit.
 
 ## Making changes
 
@@ -36,7 +41,8 @@ env/bin/python -m unittest discover -s tests -p 'test_*.py'
   thresholds. It is the published description of the method.
 - Don't commit generated data: databases, PMTiles, GeoJSON, OSM extracts or elevation
   tiles.
-- Keep code self-documenting. Add comments only where the logic is not obvious.
+- Keep code self-documenting and fully typed; mypy runs in strict mode. Add comments
+  only where the logic is not obvious.
 
 ## Showing a change improves climbs
 
