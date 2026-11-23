@@ -7,9 +7,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from pipeline import regional_build as rb
-from pipeline.disk_graph import GraphStore, extract_graph
-from pipeline.disk_chaining import build_chains
+from vertfinder_pipeline import regional_build as rb
+from vertfinder_pipeline.disk_graph import GraphStore, extract_graph
+from vertfinder_pipeline.disk_chaining import build_chains
 from tests.osm_fixtures import write_osm
 from tests.test_elevation_sources import write_tile
 from tests.test_disk_pipeline import database_rows
@@ -35,26 +35,26 @@ class ResumeFixture(unittest.TestCase):
         self.report = {'status': 'failed', 'stage': 'elevations', 'region': self.region,
                        'inputs': {'osm': {'sha256': rb.hash_file(self.osm)}}, 'options': rb.BUILD_OPTIONS,
                        'versions': rb.tool_versions(), 'timings_seconds': {'extract': 1, 'join': 2}, **counts}
-        from pipeline.regional_resume import sampling_signature
+        from vertfinder_pipeline.regional_resume import sampling_signature
         self.report['sampling_signature'] = sampling_signature()
         rb.atomic_json(self.attempt / 'report.json', self.report)
         rb.atomic_json(self.attempt / 'worker-input.json', {'region': self.region})
         self.checkpoint = self.root / 'checkpoint.json'
 
     def capture(self):
-        from pipeline.regional_resume import capture_checkpoint, graph_source_hashes
+        from vertfinder_pipeline.regional_resume import capture_checkpoint, graph_source_hashes
         return capture_checkpoint(self.attempt, self.checkpoint, graph_source_hashes())
 
 
 class CheckpointTest(ResumeFixture):
     def test_checkpoint_cannot_switch_elevation_sources(self):
-        from pipeline.regional_resume import validate_checkpoint
+        from vertfinder_pipeline.regional_resume import validate_checkpoint
         self.capture()
         with self.assertRaisesRegex(ValueError, 'options'):
             validate_checkpoint(self.checkpoint, self.region, options=rb.build_options('viewfinder'))
 
     def test_report_without_sampling_signature_is_rejected(self):
-        from pipeline.regional_resume import validate_checkpoint
+        from vertfinder_pipeline.regional_resume import validate_checkpoint
         self.capture()
         record = rb.read_json(self.checkpoint)
         self.report.pop('sampling_signature')
@@ -65,8 +65,8 @@ class CheckpointTest(ResumeFixture):
             validate_checkpoint(self.checkpoint, self.region)
 
     def test_changed_decoder_or_wrapper_rejects_stored_heights(self):
-        from pipeline import elevation_sources
-        from pipeline.regional_resume import validate_checkpoint
+        from vertfinder_pipeline import elevation_sources
+        from vertfinder_pipeline.regional_resume import validate_checkpoint
         self.capture()
         original_band = elevation_sources._TileStore.band_for
         original_sample = elevation_sources.CopernicusSampler.sample
@@ -81,7 +81,7 @@ class CheckpointTest(ResumeFixture):
                     validate_checkpoint(self.checkpoint, self.region)
 
     def test_checkpoint_can_follow_an_interrupted_continuation(self):
-        from pipeline.regional_resume import validate_checkpoint
+        from vertfinder_pipeline.regional_resume import validate_checkpoint
         resumed_region = {**self.region, 'resume_from': str(self.root / 'earlier-checkpoint.json')}
         rb.atomic_json(self.attempt / 'report.json', {**self.report, 'region': resumed_region})
         rb.atomic_json(self.attempt / 'worker-input.json', {'region': resumed_region})
@@ -90,7 +90,7 @@ class CheckpointTest(ResumeFixture):
         self.assertEqual(record['valid_elevation_nodes'], 1)
 
     def test_restore_preserves_original_after_destination_mutation(self):
-        from pipeline.regional_resume import restore_checkpoint
+        from vertfinder_pipeline.regional_resume import restore_checkpoint
         self.capture()
         original = rb.hash_file(self.attempt / 'graph.sqlite')
         result = restore_checkpoint(self.checkpoint, self.region, self.root / 'restored.sqlite', min_free_disk_gib=0)
@@ -104,7 +104,7 @@ class CheckpointTest(ResumeFixture):
         self.assertEqual(result['reused_elevation_nodes_at_checkpoint'], 1)
 
     def test_rejects_changed_graph_without_mutating_original(self):
-        from pipeline.regional_resume import restore_checkpoint
+        from vertfinder_pipeline.regional_resume import restore_checkpoint
         self.capture()
         with closing(sqlite3.connect(self.attempt / 'graph.sqlite')) as db:
             db.execute('UPDATE nodes SET elevation=50 WHERE id=1')
@@ -115,11 +115,11 @@ class CheckpointTest(ResumeFixture):
         self.assertEqual(rb.hash_file(self.attempt / 'graph.sqlite'), original)
 
     def test_rejects_report_input_source_math_and_option_mismatches(self):
-        from pipeline.regional_resume import validate_checkpoint
+        from vertfinder_pipeline.regional_resume import validate_checkpoint
         self.capture()
         baseline = self.checkpoint.read_bytes()
         for field, value in (
-            ('source_hashes', {'pipeline/process.py': '0' * 64}),
+            ('source_hashes', {'process.py': '0' * 64}),
             ('sampling_signature', {}), ('report_sha256', '0' * 64),
             ('request_sha256', '0' * 64), ('status', 'capturing'),
         ):
@@ -141,7 +141,7 @@ class CheckpointTest(ResumeFixture):
                 self.capture()
 
     def test_destination_alias_is_rejected(self):
-        from pipeline.regional_resume import restore_checkpoint
+        from vertfinder_pipeline.regional_resume import restore_checkpoint
         self.capture()
         with self.assertRaises(ValueError):
             restore_checkpoint(self.checkpoint, self.region, self.attempt / 'graph.sqlite', min_free_disk_gib=0)
@@ -149,7 +149,7 @@ class CheckpointTest(ResumeFixture):
 
 class WorkerContinuationTest(ResumeFixture):
     def test_worker_reuses_graph_and_matches_fresh_build(self):
-        from pipeline import elevation_sources
+        from vertfinder_pipeline import elevation_sources
         cache = self.root / 'cache'
         cache.mkdir()
         write_tile(cache, values=((0, 30000), (0, 30000)))
@@ -165,8 +165,8 @@ class WorkerContinuationTest(ResumeFixture):
                   'min_free_disk_gib': 0, 'max_rss_gib': 6, 'regions': [region]}
         restored = self.root / 'resumed'
         restored.mkdir()
-        with patch('pipeline.disk_graph.extract_graph', side_effect=AssertionError('extraction rerun')), \
-             patch('pipeline.disk_chaining.build_chains', side_effect=AssertionError('joining rerun')), redirect_stdout(StringIO()):
+        with patch('vertfinder_pipeline.disk_graph.extract_graph', side_effect=AssertionError('extraction rerun')), \
+             patch('vertfinder_pipeline.disk_chaining.build_chains', side_effect=AssertionError('joining rerun')), redirect_stdout(StringIO()):
             report = rb.run_worker(config, region, restored)
         self.assertEqual(report['reused_elevation_nodes'], 1)
         self.assertEqual(report['sampled_elevation_nodes'], 2)

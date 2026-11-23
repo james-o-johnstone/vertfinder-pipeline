@@ -12,7 +12,7 @@ class DatasetMetadataTest(unittest.TestCase):
         self.root = Path(self.temporary.name)
 
     def test_old_database_has_unknown_source_not_the_new_default(self):
-        from pipeline.dataset_metadata import read_metadata
+        from vertfinder_pipeline.dataset_metadata import read_metadata
         database = self.root / 'old.db'
         with closing(sqlite3.connect(database)) as db:
             db.execute('CREATE TABLE climbs(way_id TEXT)')
@@ -22,14 +22,14 @@ class DatasetMetadataTest(unittest.TestCase):
         self.assertFalse(value['complete'])
 
     def test_metadata_round_trips_with_core_model(self):
-        from pipeline.dataset_metadata import read_metadata, write_metadata
+        from vertfinder_pipeline.dataset_metadata import read_metadata, write_metadata
         database = self.root / 'new.db'
         write_metadata(database, ['viewfinder'])
         self.assertEqual(read_metadata(database), {
             'version': 1, 'elevationSources': ['viewfinder'], 'coreModel': 'native-node-v1', 'complete': True})
 
     def test_merge_keeps_sources_and_unknown_coverage(self):
-        from pipeline.dataset_metadata import merge_metadata
+        from vertfinder_pipeline.dataset_metadata import merge_metadata
         self.assertEqual(merge_metadata([
             {'version': 1, 'elevationSources': ['viewfinder'], 'coreModel': 'native-node-v1', 'complete': True},
             {'version': 1, 'elevationSources': ['copernicus'], 'coreModel': 'native-node-v1', 'complete': True},

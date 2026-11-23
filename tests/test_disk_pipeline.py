@@ -10,9 +10,9 @@ from unittest.mock import patch
 import numpy as np
 from rasterio.transform import from_origin
 
-from pipeline import process
-from pipeline.disk_chaining import build_chains
-from pipeline.disk_graph import GraphStore
+from vertfinder_pipeline import process
+from vertfinder_pipeline.disk_chaining import build_chains
+from vertfinder_pipeline.disk_graph import GraphStore
 from tests.test_elevation_sources import write_tile
 from tests.test_way_chaining import _way
 
@@ -26,7 +26,7 @@ def database_rows(path):
 
 class DiskPipelineTest(unittest.TestCase):
     def test_viewfinder_continuation_rejects_changed_sampled_tile(self):
-        from pipeline.disk_pipeline import sample_graph_elevations
+        from vertfinder_pipeline.disk_pipeline import sample_graph_elevations
         from tests.test_viewfinder import hgt_bytes
         tile = self.root / 'N51W003.hgt'
         tile.write_bytes(hgt_bytes())
@@ -42,8 +42,8 @@ class DiskPipelineTest(unittest.TestCase):
                 sample_graph_elevations(store, self.root, elevation_source='viewfinder')
 
     def test_interrupted_sampling_retains_committed_batches(self):
-        from pipeline.disk_pipeline import sample_graph_elevations
-        from pipeline.elevation_sources import CopernicusSampler
+        from vertfinder_pipeline.disk_pipeline import sample_graph_elevations
+        from vertfinder_pipeline.elevation_sources import CopernicusSampler
         write_tile(self.root)
         with GraphStore(self.root / 'interrupted.db', min_free_disk_gib=0) as store:
             store.db.executemany('INSERT INTO nodes(id,latitude,longitude) VALUES (?,?,?)',
@@ -66,7 +66,7 @@ class DiskPipelineTest(unittest.TestCase):
             self.assertEqual(result['sampled_elevation_nodes'], 1)
 
     def test_failed_batch_rolls_back_before_continuation(self):
-        from pipeline.disk_pipeline import sample_graph_elevations
+        from vertfinder_pipeline.disk_pipeline import sample_graph_elevations
         write_tile(self.root)
         graph = self.root / 'rollback.db'
         with GraphStore(graph, min_free_disk_gib=0) as store:
@@ -85,7 +85,7 @@ class DiskPipelineTest(unittest.TestCase):
             self.assertEqual(result['valid_elevation_nodes'], 2)
 
     def test_continuation_preserves_finite_heights_including_zero(self):
-        from pipeline.disk_pipeline import sample_graph_elevations
+        from vertfinder_pipeline.disk_pipeline import sample_graph_elevations
         write_tile(self.root)
         with GraphStore(self.root / 'resume.db', batch_size=1, min_free_disk_gib=0) as store:
             store.db.executemany('INSERT INTO nodes VALUES (?,?,?,?)',
@@ -101,7 +101,7 @@ class DiskPipelineTest(unittest.TestCase):
             self.assertEqual(again['reused_elevation_nodes'], 3)
 
     def test_existing_nodata_is_resampled_and_final_counts_cover_whole_graph(self):
-        from pipeline.disk_pipeline import sample_graph_elevations
+        from vertfinder_pipeline.disk_pipeline import sample_graph_elevations
         write_tile(self.root, values=((0, -9999), (20, 30)), nodata=-9999)
         with GraphStore(self.root / 'nodata.db', batch_size=1, min_free_disk_gib=0) as store:
             store.db.executemany('INSERT INTO nodes VALUES (?,?,?,?)', [(1, 51.75, -2.75, 0), (2, 51.75, -2.25, None)])
@@ -116,7 +116,7 @@ class DiskPipelineTest(unittest.TestCase):
         self.root = Path(self.temporary.name)
 
     def compare(self, ways, lat, lon, elevations):
-        from pipeline.disk_pipeline import write_graph_climbs
+        from vertfinder_pipeline.disk_pipeline import write_graph_climbs
         with redirect_stdout(StringIO()):
             expected = process.split_ways_at_direction_changes(process.merge_connected_ways(ways), elevations)
             split_count = len(expected)
@@ -158,8 +158,8 @@ class DiskPipelineTest(unittest.TestCase):
         self.assertEqual(result['hill_count'], 1)
 
     def test_elevation_batch_boundaries_preserve_seam_samples(self):
-        from pipeline.disk_pipeline import sample_graph_elevations
-        from pipeline.elevation_sources import lookup_copernicus_elevations
+        from vertfinder_pipeline.disk_pipeline import sample_graph_elevations
+        from vertfinder_pipeline.elevation_sources import lookup_copernicus_elevations
         write_tile(self.root, lat=50, values=((7, 8), (9, 10)), transform=from_origin(-3.25, 51.25, .5, .5))
         write_tile(self.root, lon=-2, values=((40, 50), (60, 70)), transform=from_origin(-2.25, 52.25, .5, .5))
         write_tile(self.root, values=((70, 70), (70, 70)), transform=from_origin(-3.25, 52.25, .5, .5))

@@ -10,7 +10,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from pipeline import build_resources
+from vertfinder_pipeline import build_resources
 
 
 class ResourceMonitorTest(unittest.TestCase):
@@ -66,7 +66,7 @@ class ResourceMonitorTest(unittest.TestCase):
             unrelated.wait(timeout=5)
 
     def test_disk_stop_is_recorded_even_without_worker_report(self):
-        with patch('pipeline.build_resources.free_disk_bytes', side_effect=[10 ** 12, 0]):
+        with patch('vertfinder_pipeline.build_resources.free_disk_bytes', side_effect=[10 ** 12, 0]):
             result = self.run_child('import time; time.sleep(30)', min_free_disk_gib=1)
         self.assertEqual(result['stop_reason'], 'disk_reserve')
         self.assertEqual(result['min_free_disk_bytes'], 0)
@@ -91,7 +91,7 @@ class ResourceMonitorTest(unittest.TestCase):
                   f'os.fstat(int(os.environ["LOCK_FD"]))\nopen({str(marker)!r},"w").write(str(os.getpid()))\n'
                   'time.sleep(30)\n')
         parent_code = (f'import sys,os,fcntl\nsys.path.insert(0,{str(Path(build_resources.__file__).resolve().parents[1])!r})\n'
-                       'from pipeline.build_resources import run_budgeted_child\n'
+                       'from vertfinder_pipeline.build_resources import run_budgeted_child\n'
                        f'with open({str(lock_path)!r},"a") as lock:\n'
                        ' fcntl.flock(lock,fcntl.LOCK_EX)\n os.environ["LOCK_FD"]=str(lock.fileno())\n'
                        f' run_budgeted_child([sys.executable,"-c",{worker!r}],{str(self.root)!r},'

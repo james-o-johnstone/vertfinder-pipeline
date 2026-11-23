@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from pipeline import source_ownership
+from vertfinder_pipeline import source_ownership
 from tests.test_osm_extract import TIMESTAMP, write_pbf
 
 
@@ -83,6 +83,6 @@ class OwnershipTest(unittest.TestCase):
                 write_pbf(self.first, {1: (0, 0), 2: (0, .01)},
                           [(101, [1, 2], {'highway': 'path', 'name': 'Changed'})])
             return digest
-        with patch('pipeline.source_ownership.hash_file', side_effect=mutate):
+        with patch('vertfinder_pipeline.source_ownership.hash_file', side_effect=mutate):
             with self.assertRaisesRegex(ValueError, '[Ss]ource.*changed'):
                 self.audit()

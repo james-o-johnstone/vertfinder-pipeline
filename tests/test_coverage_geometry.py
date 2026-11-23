@@ -1,6 +1,6 @@
 import unittest
 
-from pipeline.coverage_geometry import Geometry, parse_poly
+from vertfinder_pipeline.coverage_geometry import Geometry, parse_poly
 
 
 def rectangle(west, south, east, north):

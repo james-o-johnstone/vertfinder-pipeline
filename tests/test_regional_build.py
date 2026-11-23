@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
-from pipeline import regional_build
+from vertfinder_pipeline import regional_build
 from tests.osm_fixtures import write_osm
 from tests.test_elevation_sources import write_tile
 
@@ -108,7 +108,7 @@ class ManifestTest(ManifestFixture):
         for changes in [{'output_root': '.'}, {'output_root': 'cache/builds'},
                         {'elevation_cache': 'builds/cache'},
                         {'output_root': str(regional_build.ROOT)},
-                        {'output_root': str(regional_build.ROOT / 'pipeline')}]:
+                        {'output_root': str(regional_build.PACKAGE)}]:
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 self.load({**self.data, **changes})
         (self.root / 'alias').symlink_to(self.root / 'cache', target_is_directory=True)
@@ -132,7 +132,7 @@ class FingerprintTest(ManifestFixture):
         original = regional_build.hash_file
         def changed(path):
             return '0' * 64 if Path(path).name == 'disk_chaining.py' else original(path)
-        with patch('pipeline.regional_build.hash_file', side_effect=changed):
+        with patch('vertfinder_pipeline.regional_build.hash_file', side_effect=changed):
             self.assertNotEqual(regional_build.pipeline_signature({}), before)
 
     def test_changed_input_and_tool_versions_invalidate_reuse_key(self):
@@ -199,7 +199,7 @@ class RunnerRestartTest(ManifestFixture):
             nonlocal calls
             calls += 1
             return original(*args) if calls == 1 else '0' * 64
-        with patch('pipeline.regional_build.fingerprint_region', side_effect=changed):
+        with patch('vertfinder_pipeline.regional_build.fingerprint_region', side_effect=changed):
             with self.assertRaisesRegex(RuntimeError, 'changed during build'):
                 self.run_build()
         attempt = next((self.root / 'builds/test/attempts').iterdir())
@@ -208,7 +208,7 @@ class RunnerRestartTest(ManifestFixture):
         self.assertFalse((self.root / 'builds/test/completed.json').exists())
 
     def test_cleanup_failure_preserves_accepted_build(self):
-        with patch('pipeline.regional_build._cleanup_scratch', side_effect=OSError('scratch busy')):
+        with patch('vertfinder_pipeline.regional_build._cleanup_scratch', side_effect=OSError('scratch busy')):
             result = self.run_build()
         self.assertEqual(result['regions'][0]['status'], 'built')
         report = json.loads((self.attempt() / 'report.json').read_text())
@@ -221,7 +221,7 @@ class RunnerRestartTest(ManifestFixture):
         config = self.load()
         attempt = self.root / 'disk-worker'
         attempt.mkdir()
-        with patch('pipeline.process.extract_ways', side_effect=AssertionError('legacy extraction used')), redirect_stdout(StringIO()):
+        with patch('vertfinder_pipeline.process.extract_ways', side_effect=AssertionError('legacy extraction used')), redirect_stdout(StringIO()):
             report = regional_build.run_worker(config, config['regions'][0], attempt)
         self.assertEqual(report['hill_count'], 1)
         self.assertEqual(report['options']['graph_backend'], 'sqlite')
@@ -240,7 +240,7 @@ class RunnerRestartTest(ManifestFixture):
         config = self.load()
         attempt = self.root / 'failed-disk-worker'
         attempt.mkdir()
-        with patch('pipeline.disk_chaining.build_chains', side_effect=RuntimeError('injected graph failure')), redirect_stdout(StringIO()):
+        with patch('vertfinder_pipeline.disk_chaining.build_chains', side_effect=RuntimeError('injected graph failure')), redirect_stdout(StringIO()):
             with self.assertRaisesRegex(RuntimeError, 'injected graph failure'):
                 regional_build.run_worker(config, config['regions'][0], attempt)
         self.assertTrue((attempt / 'graph.sqlite').exists())
@@ -267,7 +267,7 @@ class RunnerRestartTest(ManifestFixture):
                 sampled_peak_rss_bytes=12345, min_free_disk_bytes=1, stop_reason='disk_reserve')
             return -9, 12345
         self.load()
-        with patch('pipeline.regional_build._run_child', side_effect=stopped):
+        with patch('vertfinder_pipeline.regional_build._run_child', side_effect=stopped):
             with self.assertRaises(RuntimeError):
                 self.run_build()
         report = regional_build.read_json(next((self.root / 'builds/test/attempts').glob('*/report.json')))
@@ -324,7 +324,7 @@ class RunnerRestartTest(ManifestFixture):
         self.assertTrue(attempt.is_dir())
 
     def test_viewfinder_worker_records_actual_source_and_dataset_credit(self):
-        from pipeline.dataset_metadata import read_metadata
+        from vertfinder_pipeline.dataset_metadata import read_metadata
         self.data['elevation_source'] = 'viewfinder'
         values = np.tile(np.arange(3601, dtype='>i2') * 4, (3601, 1)).astype('>i2')
         (self.cache / 'N51W003.hgt').write_bytes(values.tobytes())
@@ -373,7 +373,7 @@ class RunnerRestartTest(ManifestFixture):
         attempt.mkdir()
         def missing_samples(sampler, latitudes, longitudes):
             return np.array([0, np.nan, 100, 0, 100, 200])
-        with patch('pipeline.elevation_sources.CopernicusSampler.sample', missing_samples), redirect_stdout(StringIO()):
+        with patch('vertfinder_pipeline.elevation_sources.CopernicusSampler.sample', missing_samples), redirect_stdout(StringIO()):
             report = regional_build.run_worker(config, config['regions'][0], attempt)
         self.assertEqual(report['hill_count'], 1)
         self.assertEqual(report['valid_elevation_nodes'], 5)
@@ -426,7 +426,7 @@ class RunnerRestartTest(ManifestFixture):
     def test_failed_tile_command_preserves_failed_attempt_without_pointer(self):
         env = self.fake_tippecanoe('sys.exit(7)\n')
         self.load()
-        result = subprocess.run([sys.executable, str(regional_build.ROOT / 'scripts/build-regions.py'),
+        result = subprocess.run([*regional_build.cli_command('build-regions'),
                                  '--manifest', str(self.manifest)], capture_output=True, text=True, env=env)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.root / 'builds/test/completed.json').exists())
@@ -456,7 +456,7 @@ class RunnerRestartTest(ManifestFixture):
         marker = self.root / 'tile-child.pid'
         env = self.fake_tippecanoe(f'open({str(marker)!r}, "w").write(str(os.getpid()))\ntime.sleep(60)\n')
         self.load()
-        command = [sys.executable, str(regional_build.ROOT / 'scripts/build-regions.py'), '--manifest', str(self.manifest)]
+        command = regional_build.cli_command('build-regions', '--manifest', str(self.manifest))
         child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
         try:
             deadline = time.monotonic() + 15

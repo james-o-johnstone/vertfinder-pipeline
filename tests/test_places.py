@@ -5,7 +5,7 @@ from contextlib import closing, redirect_stdout
 from io import StringIO
 from pathlib import Path
 
-from pipeline import places
+from vertfinder_pipeline import places
 from tests.osm_fixtures import write_osm
 
 

@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import osmium
-from pipeline import osm_acquisition
+from vertfinder_pipeline import osm_acquisition
 
 
 TIMESTAMP = '2026-10-14T20:21:12Z'

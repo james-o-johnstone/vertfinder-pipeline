@@ -9,8 +9,8 @@ from contextlib import closing, redirect_stdout
 from io import StringIO
 from pathlib import Path
 
-from pipeline import process
-from pipeline import regional_artifacts
+from vertfinder_pipeline import process
+from vertfinder_pipeline import regional_artifacts
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -124,7 +124,7 @@ class ArtifactValidationTest(ArtifactFixture):
                      'archive integration requires installed tippecanoe, Node and PMTiles')
 class ArchiveValidationTest(ArtifactFixture):
     def validate(self, path):
-        return subprocess.run(['node', str(ROOT / 'scripts/validate-pmtiles.mjs'), str(path)],
+        return subprocess.run(['node', str(ROOT / 'src/vertfinder_pipeline/validate_pmtiles.mjs'), str(path)],
                               capture_output=True, text=True)
 
     def archive(self):

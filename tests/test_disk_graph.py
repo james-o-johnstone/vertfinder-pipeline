@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from pipeline import process
+from vertfinder_pipeline import process
 from tests.test_process import write_osm
 
 
@@ -16,7 +16,7 @@ class DiskExtractionTest(unittest.TestCase):
         self.path = self.root / 'input.osm'
 
     def extract(self, nodes, ways, batch_size=4096, bbox=None):
-        from pipeline.disk_graph import GraphStore, extract_graph
+        from vertfinder_pipeline.disk_graph import GraphStore, extract_graph
         write_osm(self.path, nodes, ways)
         with GraphStore(self.root / f'graph-{batch_size}.db', batch_size=batch_size, min_free_disk_gib=0) as store:
             counts = extract_graph(self.path, store, bbox=bbox)

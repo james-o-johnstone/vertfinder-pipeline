@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from pipeline import process
+from vertfinder_pipeline import process
 from tests.test_elevation_sources import response, write_tile
 from tests.osm_fixtures import write_osm
 from tests.test_way_chaining import _way as _source_way
@@ -40,37 +40,17 @@ class ElevationSourceDispatchTest(unittest.TestCase):
         heights = process.lookup_elevations([51.5], [-2.5], cache_dir=self.cache)
         np.testing.assert_array_equal(heights, [15.0])
 
-    def test_parser_default_and_explicit_cache_reach_real_sampler(self):
-        args = process.build_parser().parse_args(['--osm-file', 'input.osm', '--elevation-cache', str(self.cache)])
-        self.assertEqual(args.elevation_source, 'viewfinder')
-        heights = process.lookup_elevations([51.5], [-2.5], source=args.elevation_source,
-                                          cache_dir=args.elevation_cache)
-        np.testing.assert_array_equal(heights, [15.0])
-
-    def test_invalid_source_is_rejected_by_parser_and_public_api(self):
-        with redirect_stdout(StringIO()), patch('sys.stderr', new=StringIO()):
-            with self.assertRaises(SystemExit):
-                process.build_parser().parse_args(['--osm-file', 'input.osm', '--elevation-source', 'other'])
+    def test_invalid_source_is_rejected(self):
         with self.assertRaises(ValueError):
             process.lookup_elevations([51.5], [-2.5], source='other')
         with self.assertRaises(ValueError):
             process.download_elevation((-3, 51, -2, 52), source='other')
 
-    def test_a_mode_is_required(self):
-        for argv in ([], ['--output-dir', str(self.root)], ['--osm-file', 'input.osm', '--tiles']):
-            with self.subTest(argv=argv), patch('sys.stderr', new=StringIO()), self.assertRaises(SystemExit):
-                process.main(argv)
-
-    def test_download_requires_a_bbox(self):
-        with patch('sys.stderr', new=StringIO()), self.assertRaises(SystemExit):
-            process.main(['--download-elevation', '--elevation-cache', str(self.cache)])
-
     def test_explicit_copernicus_download_command_writes_only_its_cache(self):
         new_cache = self.root / 'downloaded'
         fixture = next(self.cache.glob('*.tif')).read_bytes()
-        with patch('pipeline.elevation_sources.requests.get', return_value=response(fixture)):
-            process.main(['--download-elevation', '--bbox', '-2.9', '51.1', '-2.1', '51.9',
-                          '--elevation-source', 'copernicus', '--elevation-cache', str(new_cache)])
+        with patch('vertfinder_pipeline.elevation_sources.requests.get', return_value=response(fixture)):
+            process.download_elevation((-2.9, 51.1, -2.1, 51.9), source='copernicus', cache_dir=new_cache)
         self.assertEqual(len(list(new_cache.glob('*.tif'))), 1)
         np.testing.assert_array_equal(process.lookup_elevations([51.5], [-2.5], source='copernicus', cache_dir=new_cache), [15])
 
@@ -80,8 +60,7 @@ class ElevationSourceDispatchTest(unittest.TestCase):
         way = {**_way(1), 'nodes': [0, 1]}
         with patch.object(process, 'extract_ways', return_value=([way], [51.5, 51.5], [-2.5, -2.49])):
             with redirect_stdout(StringIO()) as log:
-                process.main(['--osm-file', str(osm), '--output-dir', str(self.root / 'out'),
-                              '--elevation-cache', str(self.cache)])
+                process.run_process(osm, self.root / 'out', elevation_cache=self.cache)
         self.assertIn('Viewfinder', log.getvalue())
         self.assertTrue((self.root / 'out' / 'climbs.db').exists())
 
@@ -98,10 +77,9 @@ class ProcessorFixture(unittest.TestCase):
                              {1: (51.5, -2.7), 2: (51.5, -2.696), 3: (51.5, -2.692)},
                              [{'id': 101, 'nodes': [1, 2, 3], 'tags': {'highway': 'path'}}])
 
-    def run_build(self, output, *options):
-        with redirect_stdout(StringIO()), patch('pipeline.elevation_sources.requests.get', side_effect=AssertionError('unexpected HTTP')):
-            process.main(['--osm-file', str(self.osm), '--output-dir', str(output),
-                          '--elevation-source', 'copernicus', '--elevation-cache', str(self.cache), *options])
+    def run_build(self, output, osm_file=None):
+        with redirect_stdout(StringIO()), patch('vertfinder_pipeline.elevation_sources.requests.get', side_effect=AssertionError('unexpected HTTP')):
+            process.run_process(osm_file or self.osm, output, elevation_source='copernicus', elevation_cache=self.cache)
 
     def rows(self, directory):
         with closing(sqlite3.connect(directory / 'climbs.db')) as db:
@@ -117,7 +95,7 @@ class ProcessorPathTest(ProcessorFixture):
         before = database.read_bytes()
         (output / 'gradients-ways.geojson').symlink_to(database)
         with self.assertRaises(ValueError), redirect_stdout(StringIO()):
-            process.main(['--output-dir', str(output), '--tiles'])
+            process.run_tiles(output)
         self.assertEqual(database.read_bytes(), before)
 
     def test_hardlinked_database_cannot_overwrite_osm(self):
@@ -150,7 +128,7 @@ class ProcessorPathTest(ProcessorFixture):
         output = self.root / 'build'
         self.run_build(output)
         with redirect_stdout(StringIO()):
-            process.main(['--output-dir', str(output), '--tiles'])
+            process.run_tiles(output)
         data = json.loads((output / 'gradients-ways.geojson').read_text())
         self.assertEqual(len(data['features']), 1)
         self.assertEqual(str(data['features'][0]['properties']['wayId']), '101')
@@ -159,14 +137,14 @@ class ProcessorPathTest(ProcessorFixture):
         source = self.root / 'climbs.db'
         source.write_bytes(self.osm.read_bytes())
         original = source.read_bytes()
-        with self.assertRaises((ValueError, SystemExit)), redirect_stdout(StringIO()):
-            process.main(['--osm-file', str(source), '--output-dir', str(self.root)])
+        with self.assertRaises(ValueError):
+            self.run_build(self.root, source)
         self.assertEqual(source.read_bytes(), original)
 
     def test_missing_explicit_input_does_not_create_outputs(self):
         output = self.root / 'missing'
-        with self.assertRaises((ValueError, SystemExit)), redirect_stdout(StringIO()):
-            process.main(['--osm-file', str(self.root / 'absent.osm'), '--output-dir', str(output)])
+        with self.assertRaises(ValueError):
+            self.run_build(output, self.root / 'absent.osm')
         self.assertFalse(output.exists())
 
 

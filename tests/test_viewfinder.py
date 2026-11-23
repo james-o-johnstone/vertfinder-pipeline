@@ -8,7 +8,7 @@ import zipfile
 import numpy as np
 import requests
 
-from pipeline import process
+from vertfinder_pipeline import process
 
 
 def hgt_bytes():
@@ -22,9 +22,6 @@ class ViewfinderTest(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.cache = Path(self.temporary.name)
-
-    def test_default_source_is_viewfinder(self):
-        self.assertEqual(process.build_parser().parse_args(['--osm-file', 'input.osm']).elevation_source, 'viewfinder')
 
     def test_cached_hgt_bilinear_sampling_preserves_metres_and_zero(self):
         (self.cache / 'N51W003.hgt').write_bytes(hgt_bytes())
@@ -49,8 +46,8 @@ class ViewfinderTest(unittest.TestCase):
         self.assertTrue(np.isnan(heights[1]))
 
     def test_unavailable_one_arcsecond_data_has_no_lower_resolution_fallback(self):
-        from pipeline import viewfinder
-        from pipeline.elevation_sources import ElevationCoverageError
+        from vertfinder_pipeline import viewfinder
+        from vertfinder_pipeline.elevation_sources import ElevationCoverageError
         from tests.test_elevation_sources import response
         viewfinder._archive.cache_clear()
         self.addCleanup(viewfinder._archive.cache_clear)
@@ -61,7 +58,7 @@ class ViewfinderTest(unittest.TestCase):
         self.assertTrue(all('/dem1/' in call.args[0] for call in head.call_args_list))
 
     def test_only_required_archive_member_is_read_using_exact_ranges(self):
-        from pipeline import viewfinder
+        from vertfinder_pipeline import viewfinder
         viewfinder._archive.cache_clear()
         self.addCleanup(viewfinder._archive.cache_clear)
         data = io.BytesIO()
@@ -96,7 +93,7 @@ class ViewfinderTest(unittest.TestCase):
         self.assertFalse((self.cache / 'unused.txt').exists())
 
     def test_ignored_range_response_is_rejected_before_body_read(self):
-        from pipeline import viewfinder
+        from vertfinder_pipeline import viewfinder
         response = requests.Response()
         response.status_code = 200
         response._content = b''
@@ -107,7 +104,7 @@ class ViewfinderTest(unittest.TestCase):
                 reader.read(20)
 
     def test_get_validator_changes_are_rejected(self):
-        from pipeline import viewfinder
+        from vertfinder_pipeline import viewfinder
         responses = []
         for first, etag in [(0, 'first'), (5, 'changed')]:
             response = requests.Response()
@@ -125,7 +122,7 @@ class ViewfinderTest(unittest.TestCase):
         self.assertEqual(get.call_args_list[1].kwargs['headers']['If-Match'], 'first')
 
     def test_archive_grid_supports_northern_and_southern_tiles(self):
-        from pipeline import viewfinder
+        from vertfinder_pipeline import viewfinder
         self.assertEqual(viewfinder.archive_name(51, -3), 'M30')
         self.assertEqual(viewfinder.archive_name(48, 2), 'M31')
         self.assertEqual(viewfinder.archive_name(-36, 174), 'SI60')

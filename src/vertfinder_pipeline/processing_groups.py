@@ -11,7 +11,7 @@ from . import process
 from . import regional_build as rb
 from .osm_acquisition import osm_timestamp
 from .osm_extract import _report_digest, extract_fingerprint
-from .source_ownership import ownership_signature
+from .source_ownership import audit_ownership, ownership_signature
 
 
 def _digest(value):
@@ -183,9 +183,9 @@ def _prepare_group(config, group, state, lock_fd):
         attempts = rb._safe_directory(directory / 'attempts', Path(config['output_root']))
         attempt = attempts / uuid.uuid4().hex
         attempt.mkdir()
-        command = [sys.executable, str(rb.ROOT / 'scripts/prepare-osm-extract.py'), '--all-highways',
-                   '--output', str(attempt / 'input.osm.pbf'), '--expected-timestamp', config['expected_timestamp'],
-                   '--min-free-disk-gib', str(config['min_free_disk_gib'])]
+        command = rb.cli_command('prepare-extract', '--all-highways',
+                                 '--output', str(attempt / 'input.osm.pbf'), '--expected-timestamp', config['expected_timestamp'],
+                                 '--min-free-disk-gib', str(config['min_free_disk_gib']))
         for source in sources:
             command.extend(['--source', source])
         _run(config, attempt, lock_fd, command)
@@ -196,6 +196,22 @@ def _prepare_group(config, group, state, lock_fd):
     path = attempt / 'input.osm.pbf'
     return {'status': status, 'osm_file': str(path), 'members': group['members'],
             'sha256': rb.hash_file(path), 'attempt': str(attempt), 'fingerprint': fingerprint}
+
+
+def run_audit_worker(request_path):
+    request = rb.read_json(request_path)
+    attempt = Path(request['attempt'])
+    report = {'status': 'running', 'stage': 'ownership-audit', 'fingerprint': request['fingerprint']}
+    rb.atomic_json(attempt / 'report.json', report)
+    try:
+        report.update(audit_ownership(request['groups'], attempt / 'ownership.db',
+                                      request['expected_timestamp'], request['min_free_disk_gib']))
+        report['report_sha256'] = _report_digest(report)
+        rb.atomic_json(attempt / 'report.json', report)
+    except BaseException as error:
+        report.update(status='failed', error=f'{type(error).__name__}: {error}')
+        rb.atomic_json(attempt / 'report.json', report)
+        raise
 
 
 def _audit(config, prepared, lock_fd):
@@ -226,8 +242,7 @@ def _audit(config, prepared, lock_fd):
     rb.atomic_json(request, {'groups': groups, 'expected_timestamp': config['expected_timestamp'],
                             'min_free_disk_gib': config['min_free_disk_gib'], 'fingerprint': fingerprint,
                             'attempt': str(attempt)})
-    _run(config, attempt, lock_fd, [sys.executable, str(rb.ROOT / 'scripts/prepare-processing-groups.py'),
-                                   '--worker-audit', str(request)])
+    _run(config, attempt, lock_fd, rb.cli_command('prepare-groups', '--worker-audit', str(request)))
     report = rb.read_json(attempt / 'report.json')
     if (report.get('status') != 'completed' or report.get('source_hashes') != hashes
             or report.get('eligibility_signature') != signature or report.get('fingerprint') != fingerprint

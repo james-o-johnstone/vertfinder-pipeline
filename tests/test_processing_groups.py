@@ -5,9 +5,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from pipeline import processing_groups
-from pipeline import osm_extract
-from pipeline.regional_build import load_manifest, read_json
+from vertfinder_pipeline import processing_groups
+from vertfinder_pipeline import osm_extract
+from vertfinder_pipeline.regional_build import load_manifest, read_json
 from tests.test_osm_extract import TIMESTAMP, write_pbf
 from tests.test_coverage_geometry import rectangle
 
@@ -145,7 +145,7 @@ class ProcessingGroupsTest(unittest.TestCase):
                 write_pbf(path, {2: (0, .01), 3: (0, .02)},
                           [(102, [2, 3], {'highway': 'path', 'name': 'Changed'})])
             return result
-        with patch('pipeline.processing_groups._merge_valid', side_effect=mutate):
+        with patch('vertfinder_pipeline.processing_groups._merge_valid', side_effect=mutate):
             with self.assertRaises(RuntimeError):
                 self.prepare()
         self.assertTrue(changed)
@@ -179,7 +179,7 @@ class ProcessingGroupsTest(unittest.TestCase):
                 value['groups'][0]['id'] = 'renamed-joint'
                 self.path.write_text(json.dumps(value))
             return original(config)
-        with patch('pipeline.processing_groups._input_state', side_effect=mutate):
+        with patch('vertfinder_pipeline.processing_groups._input_state', side_effect=mutate):
             with self.assertRaises(RuntimeError):
                 self.prepare()
         self.assertFalse((self.root / 'compiled.json').exists())
@@ -195,7 +195,7 @@ class ProcessingGroupsTest(unittest.TestCase):
                 value['regions'][0]['extract'] = 'changed-description'
                 self.region_path.write_text(json.dumps(value))
             return original(config)
-        with patch('pipeline.processing_groups._input_state', side_effect=mutate):
+        with patch('vertfinder_pipeline.processing_groups._input_state', side_effect=mutate):
             with self.assertRaises(RuntimeError):
                 self.prepare()
         self.assertFalse((self.root / 'compiled.json').exists())
@@ -214,7 +214,7 @@ class ProcessingGroupsTest(unittest.TestCase):
             result = original_audit(*args)
             changed = True
             return result
-        with patch('pipeline.osm_extract.hash_file', side_effect=hash_recipe), patch('pipeline.processing_groups._audit', side_effect=change_after_audit):
+        with patch('vertfinder_pipeline.osm_extract.hash_file', side_effect=hash_recipe), patch('vertfinder_pipeline.processing_groups._audit', side_effect=change_after_audit):
             with self.assertRaises(RuntimeError):
                 self.prepare()
         self.assertEqual((self.root / 'compiled.json').read_bytes(), before)

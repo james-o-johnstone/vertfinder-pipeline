@@ -3,7 +3,7 @@ import copy
 import itertools
 import unittest
 
-from pipeline.way_chaining import chain_ways, slice_source_parts
+from vertfinder_pipeline.way_chaining import chain_ways, slice_source_parts
 
 
 def _way(way_id, nodes, name='', highway='path', pavement=False, tags=None):

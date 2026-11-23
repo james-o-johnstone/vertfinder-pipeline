@@ -17,20 +17,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
-ROOT = Path(__file__).resolve().parents[1]
-SOURCE_FILES = [ROOT / name for name in (
-    'pipeline/__init__.py', 'pipeline/__main__.py',
-    'pipeline/process.py', 'pipeline/climb_cores.py', 'pipeline/way_chaining.py', 'pipeline/elevation_sources.py', 'pipeline/regional_build.py',
-    'pipeline/regional_artifacts.py', 'scripts/build-regions.py', 'scripts/validate-pmtiles.mjs',
-    'package-lock.json',
-    'pipeline/regional_assembly.py', 'scripts/assemble-regions.py',
-    'pipeline/build_resources.py', 'pipeline/processing_groups.py', 'pipeline/source_ownership.py',
-    'pipeline/osm_extract.py', 'pipeline/osm_acquisition.py', 'pipeline/coverage_geometry.py',
-    'pipeline/disk_graph.py', 'pipeline/disk_chaining.py', 'pipeline/disk_pipeline.py',
-    'pipeline/regional_resume.py',
-    'pipeline/viewfinder.py', 'pipeline/dataset_metadata.py', 'pipeline/gap_model.py', 'pipeline/gap_model.json',
-    'scripts/prepare-processing-groups.py', 'scripts/prepare-osm-extract.py',
-)]
+PACKAGE = Path(__file__).resolve().parent
+ROOT = PACKAGE.parents[1]
+SOURCE_FILES = [*sorted(path for path in PACKAGE.iterdir() if path.suffix in ('.py', '.json', '.mjs')),
+                ROOT / 'package-lock.json']
 BUILD_OPTIONS = {'min_dist_m': 200, 'min_avg_grad': 5, 'min_prominence_m': 5,
                  'elevation_source': 'copernicus', 'distribution': 'AWS GLO-30 2021',
                  'sampling': 'bilinear', 'tile_minzoom': 10, 'tile_maxzoom': 16,
@@ -44,6 +34,10 @@ def build_options(source='viewfinder'):
         raise ValueError('Regional source must be viewfinder or copernicus')
     return {**BUILD_OPTIONS, 'elevation_source': source,
             'distribution': 'Viewfinder Panoramas 1 arcsecond' if source == 'viewfinder' else 'AWS GLO-30 2021'}
+
+
+def cli_command(*arguments):
+    return [sys.executable, '-m', 'vertfinder_pipeline', *arguments]
 
 
 def read_json(path):
@@ -223,7 +217,7 @@ def pipeline_signature(versions=None):
     versions = versions if versions is not None else tool_versions()
     record = {'options': BUILD_OPTIONS,
               'code': {str(path.relative_to(ROOT)): hash_file(path) for path in SOURCE_FILES
-                       if path.suffix == '.py' and path.parent == ROOT / 'pipeline'},
+                       if path.suffix == '.py'},
               'dependencies': {name: versions.get(name) for name in ('python', 'osmium', 'numpy', 'rasterio', 'requests', 'tqdm')}}
     return hashlib.sha256(json.dumps(record, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
@@ -464,7 +458,7 @@ def run_manifest(path):
             attempt.mkdir()
             request = attempt / 'worker-input.json'
             atomic_json(request, {'config': config, 'region': region, 'attempt': str(attempt)})
-            command = [sys.executable, str(ROOT / 'scripts/build-regions.py'), '--worker', str(request)]
+            command = cli_command('build-regions', '--worker', str(request))
             print(f'{identifier}: building {attempt}', flush=True)
             report = None
             observations = {}

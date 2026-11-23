@@ -8,7 +8,7 @@ from pathlib import Path
 
 from . import process
 from .gap_model import gap_dist
-from .regional_build import ROOT, hash_file
+from .regional_build import PACKAGE, hash_file
 
 
 def _database(path):
@@ -211,7 +211,7 @@ def validate_attempt(attempt, report):
         if (attempt / 'gradients.pmtiles').exists():
             raise ValueError('Empty attempt must not contain PMTiles')
     else:
-        checked = subprocess.run(['node', str(ROOT / 'scripts/validate-pmtiles.mjs'),
+        checked = subprocess.run(['node', str(PACKAGE / 'validate_pmtiles.mjs'),
                                   str(attempt / 'gradients.pmtiles')], capture_output=True, text=True)
         if checked.returncode:
             raise ValueError(f'PMTiles validation failed: {checked.stderr.strip()}')

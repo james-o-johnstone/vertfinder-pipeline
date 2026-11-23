@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import osmium
-from pipeline import osm_extract
+from vertfinder_pipeline import osm_extract
 from tests.test_coverage_geometry import rectangle
 from tests.osm_fixtures import Collector
 

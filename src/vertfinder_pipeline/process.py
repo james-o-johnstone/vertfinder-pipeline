@@ -4,15 +4,15 @@ Vertfinder climb processor
 Finds running climbs in an OSM extract and writes them to climbs.db, then builds
 per-way map tiles from that database.
 
-    python -m pipeline --osm-file bristol-latest.osm.pbf --output-dir build
-    python -m pipeline --output-dir build --tiles
+    vertfinder-pipeline process --osm-file bristol-latest.osm.pbf --output-dir build
+    vertfinder-pipeline tiles --output-dir build
     tippecanoe -o build/gradients.pmtiles -Z10 -z16 --layer=gradients build/gradients-ways.geojson
 
 Elevation tiles are fetched on demand. Prefetch them for an area with
---download-elevation --bbox W S E N. Use scripts/build-regions.py for large areas.
+`vertfinder-pipeline download-elevation --bbox W S E N`. Use `build-regions` for large areas.
 """
 
-import sys, math, json, argparse, sqlite3, array
+import sys, math, json, sqlite3, array, tempfile
 from pathlib import Path
 from contextlib import closing
 
@@ -237,15 +237,16 @@ def extract_ways(osm_file, bbox=None):
     if not osm_file.exists():
         sys.exit(f'OSM file not found: {osm_file}')
     handler = WayHandler(bbox=bbox)
-    for idx in ('flex_mem', 'sparse_mem_array', 'dense_file_array,nodes.idx'):
-        try:
-            handler.apply_file(str(osm_file), locations=True, idx=idx)
-            break
-        except Exception as e:
-            last_err = e
-            handler.ways = []
-    else:
-        sys.exit(f'Failed to parse OSM file: {last_err}')
+    with tempfile.TemporaryDirectory(dir=osm_file.parent, prefix='.node-index-') as scratch:
+        for idx in ('flex_mem', 'sparse_mem_array', f'dense_file_array,{Path(scratch) / "nodes.idx"}'):
+            try:
+                handler.apply_file(str(osm_file), locations=True, idx=idx)
+                break
+            except Exception as e:
+                last_err = e
+                handler.ways = []
+        else:
+            sys.exit(f'Failed to parse OSM file: {last_err}')
 
     total_occurrences = sum(len(w['nodes']) for w in handler.ways)
     print(f'\n    {len(handler.ways):,} highway ways | {total_occurrences:,} node references')
@@ -655,13 +656,13 @@ def build_climbs_database(ways, node_lat, node_lon, node_elev, db_path):
     return {'hill_count': climbs_written}
 
 
-# ── CLI ────────────────────────────────────────────────────────────────────────
+# ── Commands ───────────────────────────────────────────────────────────────────
 
 def print_next_steps(ways_path):
     print('\n' + '─' * 60)
     print('Next steps (install tippecanoe: brew install tippecanoe):')
     print()
-    print(f'  python -m pipeline --output-dir "{ways_path.parent}" --tiles')
+    print(f'  vertfinder-pipeline tiles --output-dir "{ways_path.parent}"')
     print(f'  tippecanoe -o "{ways_path.parent / "gradients.pmtiles"}" -Z10 -z16 --layer=gradients "{ways_path}"')
     print()
     print('Do not add --drop-*-as-needed: if a tile is too large, tippecanoe should fail')
@@ -669,72 +670,45 @@ def print_next_steps(ways_path):
     print('─' * 60)
 
 
-def build_parser():
-    ap = argparse.ArgumentParser(prog='python -m pipeline', description='Vertfinder climb processor')
-    mode = ap.add_mutually_exclusive_group(required=True)
-    mode.add_argument('--osm-file', type=Path, help='OSM extract to find climbs in')
-    mode.add_argument('--tiles', action='store_true',
-                      help=f'Build {OUT_WAYS_GEOJSON} (one feature per way) from {OUT_CLIMBS_DB} for tippecanoe and exit')
-    mode.add_argument('--download-elevation', action='store_true',
-                      help='Prefetch elevation tiles for --bbox and exit')
-    ap.add_argument('--output-dir', type=Path, default=Path('.'), help='Directory for climbs.db and the tile GeoJSON')
-    ap.add_argument('--elevation-source', choices=('viewfinder', 'copernicus'), default=DEFAULT_ELEVATION_SOURCE,
-                    help='Elevation source (default: Viewfinder Panoramas 1 arcsecond, bilinear)')
-    ap.add_argument('--elevation-cache', type=Path, default=None, metavar='PATH',
-                    help='Tile cache (default: viewfinder_tiles or copernicus_tiles)')
-    ap.add_argument('--bbox', type=float, nargs=4, metavar=('W', 'S', 'E', 'N'),
-                    help='Restrict to bounding box, e.g: --bbox -2.7 51.3 -2.4 51.6')
-    ap.add_argument('--min-prominence', type=float, default=5.0, metavar='M',
-                    help='Minimum elevation change in metres to treat a gradient reversal as a new climb/descent (default: 5.0)')
-    return ap
-
-
-def main(argv=None):
-    parser = build_parser()
-    args = parser.parse_args(argv)
-    from .elevation_sources import default_cache
-    args.elevation_cache = args.elevation_cache or default_cache(args.elevation_source)
-    db_path = args.output_dir / OUT_CLIMBS_DB
-    ways_path = args.output_dir / OUT_WAYS_GEOJSON
-
-    if args.download_elevation:
-        if not args.bbox:
-            parser.error('--download-elevation requires --bbox')
-        download_elevation(args.bbox, source=args.elevation_source, cache_dir=args.elevation_cache)
-        return
-
-    output = ways_path if args.tiles else db_path
-    _validate_output_paths([db_path] if args.tiles else [args.osm_file], [output])
-    if output.resolve().is_relative_to(args.elevation_cache.resolve()):
+def _check_output(output, inputs, elevation_cache):
+    _validate_output_paths(inputs, [output])
+    if output.resolve().is_relative_to(elevation_cache.resolve()):
         raise ValueError(f'Output is inside elevation cache: {output}')
 
-    if args.tiles:
-        if not db_path.is_file():
-            raise ValueError(f'Database not found: {db_path}')
-        print(f'Building {ways_path} from {db_path} …')
-        count = build_way_tiles_geojson(db_path, ways_path)
-        print(f'    {count:,} way features written to {ways_path}')
-        print_next_steps(ways_path)
-        return
 
-    if not args.osm_file.is_file():
-        raise ValueError(f'OSM file not found: {args.osm_file}')
-    bbox = None
-    if args.bbox:
-        w, s, e, n = args.bbox
-        bbox = (s, w, n, e)
-    args.output_dir.mkdir(parents=True, exist_ok=True)
-
-    ways, node_lat, node_lon = extract_ways(args.osm_file, bbox=bbox)
-    ways      = merge_connected_ways(ways)
-    node_elev = lookup_elevations(node_lat, node_lon, source=args.elevation_source, cache_dir=args.elevation_cache)
-    ways      = split_ways_at_direction_changes(ways, node_elev, min_prominence_m=args.min_prominence)
-    ways      = trim_ways_to_climb_cores(ways, node_lat, node_lon, node_elev)
-    build_climbs_database(ways, node_lat, node_lon, node_elev, db_path)
+def run_process(osm_file, output_dir, *, elevation_source=DEFAULT_ELEVATION_SOURCE, elevation_cache=None,
+                bbox=None, min_prominence=5.0):
     from .dataset_metadata import write_metadata
-    write_metadata(db_path, [args.elevation_source])
+    from .elevation_sources import default_cache
+    elevation_cache = elevation_cache or default_cache(elevation_source)
+    db_path = output_dir / OUT_CLIMBS_DB
+    _check_output(db_path, [osm_file], elevation_cache)
+    if not osm_file.is_file():
+        raise ValueError(f'OSM file not found: {osm_file}')
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    if bbox:
+        west, south, east, north = bbox
+        bbox = (south, west, north, east)
+    ways, node_lat, node_lon = extract_ways(osm_file, bbox=bbox)
+    ways      = merge_connected_ways(ways)
+    node_elev = lookup_elevations(node_lat, node_lon, source=elevation_source, cache_dir=elevation_cache)
+    ways      = split_ways_at_direction_changes(ways, node_elev, min_prominence_m=min_prominence)
+    ways      = trim_ways_to_climb_cores(ways, node_lat, node_lon, node_elev)
+    result = build_climbs_database(ways, node_lat, node_lon, node_elev, db_path)
+    write_metadata(db_path, [elevation_source])
+    print_next_steps(output_dir / OUT_WAYS_GEOJSON)
+    return result
+
+
+def run_tiles(output_dir):
+    db_path = output_dir / OUT_CLIMBS_DB
+    ways_path = output_dir / OUT_WAYS_GEOJSON
+    _validate_output_paths([db_path], [ways_path])
+    if not db_path.is_file():
+        raise ValueError(f'Database not found: {db_path}')
+    print(f'Building {ways_path} from {db_path} …')
+    count = build_way_tiles_geojson(db_path, ways_path)
+    print(f'    {count:,} way features written to {ways_path}')
     print_next_steps(ways_path)
-
-
-if __name__ == '__main__':
-    main()
+    return count

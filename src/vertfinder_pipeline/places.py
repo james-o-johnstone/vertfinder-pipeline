@@ -2,7 +2,6 @@
 and the walking/cycling route it belongs to. Runs after any build or regional assembly, since it
 only needs the climbs table and OSM extracts covering it."""
 
-import argparse
 import math
 import sqlite3
 from pathlib import Path
@@ -166,23 +165,3 @@ def annotate_places(db_path, osm_files):
     db.commit()
     db.close()
     return len(rows), len(records)
-
-
-def main(argv=None):
-    parser = argparse.ArgumentParser(description='Add nearest place, named area and route to each climb.')
-    parser.add_argument('--db', type=Path, default=Path('climbs.db'))
-    parser.add_argument('--osm-file', type=Path, action='append', required=True,
-                        help='OSM extract covering some of the climbs; repeat for multi-region databases')
-    args = parser.parse_args(argv)
-    if not args.db.is_file():
-        raise SystemExit(f'Database not found: {args.db}')
-    for osm_file in args.osm_file:
-        if not osm_file.is_file():
-            raise SystemExit(f'OSM file not found: {osm_file}')
-    print(f'Annotating {args.db} with places …')
-    total, placed = annotate_places(args.db, args.osm_file)
-    print(f'    {placed:,} of {total:,} climbs placed')
-
-
-if __name__ == '__main__':
-    main()

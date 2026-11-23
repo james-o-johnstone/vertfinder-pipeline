@@ -14,13 +14,13 @@ from . import elevation_sources as elevation
 from . import regional_build as rb
 
 
-GRAPH_SOURCES = ('pipeline/process.py', 'pipeline/way_chaining.py', 'pipeline/disk_graph.py', 'pipeline/disk_chaining.py')
+GRAPH_SOURCES = ('process.py', 'way_chaining.py', 'disk_graph.py', 'disk_chaining.py')
 GRAPH_OPTIONS = ('min_dist_m', 'min_avg_grad', 'min_prominence_m', 'elevation_source',
                  'distribution', 'sampling', 'graph_backend', 'graph_batch_size', 'sqlite_cache_kib')
 
 
 def graph_source_hashes():
-    return {name: rb.hash_file(rb.ROOT / name) for name in GRAPH_SOURCES}
+    return {name: rb.hash_file(rb.PACKAGE / name) for name in GRAPH_SOURCES}
 
 
 def sampling_signature():
@@ -80,8 +80,6 @@ def capture_checkpoint(attempt, output, source_hashes=None):
     if any(hashes.get(name) != value for name, value in graph_source_hashes().items()):
         raise ValueError('Checkpoint extraction/join source hashes are incompatible')
     math_signature = report.get('sampling_signature')
-    if math_signature is None and hashes.get('pipeline/elevation_sources.py') == rb.hash_file(rb.ROOT / 'pipeline/elevation_sources.py'):
-        math_signature = sampling_signature()
     if math_signature != sampling_signature():
         raise ValueError('Cannot establish original checkpoint elevation math')
     graph = attempt / 'graph.sqlite'

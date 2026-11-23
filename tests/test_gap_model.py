@@ -2,9 +2,9 @@ import json
 import unittest
 from pathlib import Path
 
-from pipeline import gap_model
+from vertfinder_pipeline import gap_model
 
-VECTORS = json.loads((Path(__file__).resolve().parents[1] / 'pipeline' / 'gap_model.json').read_text())['vectors']
+VECTORS = json.loads((Path(__file__).resolve().parents[1] / 'src' / 'vertfinder_pipeline' / 'gap_model.json').read_text())['vectors']
 
 
 class GapModelTest(unittest.TestCase):

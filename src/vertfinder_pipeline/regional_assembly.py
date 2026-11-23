@@ -231,8 +231,7 @@ def run_assembly(path):
         report = None
         observations = {}
         try:
-            code, rss = rb._run_child([sys.executable, str(rb.ROOT / 'scripts/assemble-regions.py'),
-                                       '--worker', str(request)], attempt, lock.fileno(),
+            code, rss = rb._run_child(rb.cli_command('assemble-regions', '--worker', str(request)), attempt, lock.fileno(),
                                       min_free_disk_gib=config['min_free_disk_gib'],
                                       max_rss_gib=config['max_rss_gib'], observations=observations)
             report = rb._worker_report(attempt)

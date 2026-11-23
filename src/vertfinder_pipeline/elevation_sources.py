@@ -184,7 +184,7 @@ class _TileStore:
 
     def local_sample(self, path, latitudes, longitudes):
         transform, _, height, width = self.metadata[path]
-        cols, rows = (~transform) * (longitudes, latitudes)
+        cols, rows = (~transform) @ (longitudes, latitudes)
         cols, rows = cols - 0.5, rows - 0.5
         cols = np.where(np.abs(cols - np.rint(cols)) < 1e-8, np.rint(cols), cols)
         rows = np.where(np.abs(rows - np.rint(rows)) < 1e-8, np.rint(rows), rows)
@@ -217,7 +217,7 @@ class _TileStore:
             indices = np.flatnonzero(edge)
             if not len(indices):
                 continue
-            xs, ys = transform * (cc[indices] + 0.5, rr[indices] + 0.5)
+            xs, ys = transform @ (cc[indices] + 0.5, rr[indices] + 0.5)
             neighbors, uncovered = self.resolve(ys, xs)
             missing[indices[uncovered]] = True
             for neighbor, selection in neighbors:

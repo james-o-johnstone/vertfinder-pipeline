@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from pipeline import osm_extract
+from vertfinder_pipeline import osm_extract
 from tests.test_coverage_geometry import rectangle
 from tests.test_osm_extract import TIMESTAMP, write_pbf
 from tests.osm_fixtures import Collector
@@ -93,7 +93,7 @@ class RawSourceMergeTest(unittest.TestCase):
             if changed and Path(path).name == 'osm_extract.py':
                 return 'f' * 64
             return digest
-        with patch('pipeline.osm_extract.hash_file', side_effect=hash_recipe):
+        with patch('vertfinder_pipeline.osm_extract.hash_file', side_effect=hash_recipe):
             with self.assertRaisesRegex(ValueError, '[Pp]roducer|recipe'):
                 self.prepare()
         self.assertFalse(self.output.exists())

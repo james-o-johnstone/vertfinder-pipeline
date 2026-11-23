@@ -8,7 +8,7 @@ import rasterio
 from rasterio.transform import from_origin
 import requests
 
-from pipeline import elevation_sources as sources
+from vertfinder_pipeline import elevation_sources as sources
 
 
 def write_tile(cache, lat=51, lon=-3, values=((0, 10), (20, 30)), transform=None, nodata=None):
@@ -75,7 +75,7 @@ class CopernicusSamplingTest(unittest.TestCase):
 
     def test_bilinear_midpoint_and_zero_pixel(self):
         write_tile(self.cache)
-        with patch('pipeline.elevation_sources.requests.get', side_effect=AssertionError('cached sample used HTTP')):
+        with patch('vertfinder_pipeline.elevation_sources.requests.get', side_effect=AssertionError('cached sample used HTTP')):
             heights = self.sample([51.5, 51.75], [-2.5, -2.75])
         np.testing.assert_array_equal(heights, [15.0, 0.0])
         self.assertEqual(heights.dtype, np.float32)
@@ -93,7 +93,7 @@ class CopernicusSamplingTest(unittest.TestCase):
                    transform=from_origin(-2.25, 52.25, 0.5, 0.5))
         write_tile(self.cache, values=((70, 70), (70, 70)),
                    transform=from_origin(-3.25, 52.25, 0.5, 0.5))
-        with patch('pipeline.elevation_sources.requests.get', side_effect=AssertionError('cached seam used HTTP')):
+        with patch('vertfinder_pipeline.elevation_sources.requests.get', side_effect=AssertionError('cached seam used HTTP')):
             heights = self.sample([51.0, 51.5], [-3.0, -2.1])
         np.testing.assert_allclose(heights, [7, 62], atol=1e-5)
 
@@ -108,20 +108,20 @@ class CopernicusSamplingTest(unittest.TestCase):
         write_tile(self.cache, transform=from_origin(-3.25, 52.25, 0.5, 0.5))
         write_tile(self.cache, lon=-2, values=((40, 50), (60, 70)),
                    transform=from_origin(-2.25, 52.25, 0.5, 0.5))
-        with patch('pipeline.elevation_sources.requests.get', side_effect=AssertionError('cached neighbor used HTTP')):
+        with patch('vertfinder_pipeline.elevation_sources.requests.get', side_effect=AssertionError('cached neighbor used HTTP')):
             self.assertAlmostEqual(self.sample([51.75], [-2.3])[0], 32)
 
     def test_outer_edge_uses_logged_nearest_fallback_only_inside_footprint(self):
         write_tile(self.cache)
-        with patch('pipeline.elevation_sources.requests.get', return_value=response(status=404)):
-            with self.assertLogs('pipeline.elevation_sources', level='WARNING') as logs:
+        with patch('vertfinder_pipeline.elevation_sources.requests.get', return_value=response(status=404)):
+            with self.assertLogs('vertfinder_pipeline.elevation_sources', level='WARNING') as logs:
                 self.assertEqual(self.sample([51.9], [-2.9])[0], 0)
             self.assertIn('nearest', '\n'.join(logs.output))
             with self.assertRaisesRegex(sources.ElevationCoverageError, 'coverage'):
                 self.sample([53], [-2.5])
 
     def test_missing_tile_raises_coverage_error_not_zero_height(self):
-        with patch('pipeline.elevation_sources.requests.get', return_value=response(status=404)):
+        with patch('vertfinder_pipeline.elevation_sources.requests.get', return_value=response(status=404)):
             with self.assertRaisesRegex(sources.ElevationCoverageError, 'coverage'):
                 self.sample([51.5], [-2.5])
 
@@ -145,7 +145,7 @@ class CopernicusDownloadTest(unittest.TestCase):
             self.assertFalse(list(self.cache.glob('*.tif')))
             return response(self.fixture)
 
-        with patch('pipeline.elevation_sources.requests.get', side_effect=get) as http:
+        with patch('vertfinder_pipeline.elevation_sources.requests.get', side_effect=get) as http:
             sources.download_copernicus_tiles((-2.9, 51.1, -2.1, 51.9), self.cache)
             sources.download_copernicus_tiles((-2.9, 51.1, -2.1, 51.9), self.cache)
         self.assertEqual(http.call_count, 1)
@@ -165,10 +165,10 @@ class CopernicusDownloadTest(unittest.TestCase):
         def get(url, **kwargs):
             return response(fixtures[url.rsplit('/', 1)[-1]])
 
-        with patch('pipeline.elevation_sources.requests.get', side_effect=get):
+        with patch('vertfinder_pipeline.elevation_sources.requests.get', side_effect=get):
             sources.download_copernicus_tiles((-3, 51, -2, 52), self.cache)
         self.assertEqual({path.name for path in self.cache.glob('*.tif')}, set(fixtures))
-        with patch('pipeline.elevation_sources.requests.get', side_effect=AssertionError('prefetch missed boundary tile')):
+        with patch('vertfinder_pipeline.elevation_sources.requests.get', side_effect=AssertionError('prefetch missed boundary tile')):
             heights = sources.lookup_copernicus_elevations([51.0, 51.75], [-2.5, -2.1], self.cache)
         np.testing.assert_allclose(heights, [10, 12], atol=1e-5)
 
@@ -177,15 +177,15 @@ class CopernicusDownloadTest(unittest.TestCase):
                       response(b'not a TIFF'), response(self.fixture, length=len(self.fixture) + 1),
                       response(self.fixture[:100])):
             with self.subTest(length=reply.headers['Content-Length']):
-                with patch('pipeline.elevation_sources.requests.get', return_value=reply) as http:
+                with patch('vertfinder_pipeline.elevation_sources.requests.get', return_value=reply) as http:
                     with self.assertRaises((sources.ElevationCoverageError, RuntimeError)):
                         sources.download_copernicus_tiles((-2.9, 51.1, -2.1, 51.9), self.cache)
                 self.assertLessEqual(http.call_count, 3)
                 self.assertEqual(list(self.cache.iterdir()), [])
 
     def test_missing_bbox_tiles_are_reported_explicitly(self):
-        with patch('pipeline.elevation_sources.requests.get', return_value=response(status=404)):
-            with self.assertLogs('pipeline.elevation_sources', level='WARNING') as logs:
+        with patch('vertfinder_pipeline.elevation_sources.requests.get', return_value=response(status=404)):
+            with self.assertLogs('vertfinder_pipeline.elevation_sources', level='WARNING') as logs:
                 sources.download_copernicus_tiles((-2.9, 51.1, -2.1, 51.9), self.cache)
         self.assertIn('unavailable', '\n'.join(logs.output))
         self.assertEqual(list(self.cache.iterdir()), [])

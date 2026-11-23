@@ -14,10 +14,10 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from pipeline import process
-from pipeline import regional_assembly
-from pipeline import regional_build
-from pipeline.regional_artifacts import hash_artifacts
+from vertfinder_pipeline import process
+from vertfinder_pipeline import regional_assembly
+from vertfinder_pipeline import regional_build
+from vertfinder_pipeline.regional_artifacts import hash_artifacts
 
 
 class AssemblyFixture(unittest.TestCase):
@@ -156,7 +156,7 @@ class AssemblyLifecycleTest(AssemblyFixture):
             nonlocal calls
             calls += 1
             return original(*args) if calls == 1 else '0' * 64
-        with patch('pipeline.regional_assembly._fingerprint', side_effect=changed):
+        with patch('vertfinder_pipeline.regional_assembly._fingerprint', side_effect=changed):
             with self.assertRaisesRegex(RuntimeError, 'changed during processing'):
                 self.run_assembly()
         attempt = next((self.root / 'combined-builds/combined/attempts').iterdir())
@@ -266,7 +266,7 @@ class AssemblyLifecycleTest(AssemblyFixture):
                     database.write_bytes(b'corrupt source artifact')
                 return reused
 
-            with self.subTest(mutation=mutation), patch('pipeline.regional_build._reusable', side_effect=mutate_after_validation):
+            with self.subTest(mutation=mutation), patch('vertfinder_pipeline.regional_build._reusable', side_effect=mutate_after_validation):
                 with self.assertRaises(ValueError):
                     self.run_assembly()
             source.write_bytes(original_report)
@@ -294,7 +294,7 @@ class AssemblyLifecycleTest(AssemblyFixture):
         original = copy.deepcopy(self.data)
         for changes in [{'version': True}, {'unknown': 1}, {'min_free_disk_gib': True},
                         {'output_root': '.'}, {'output_root': str(self.root / 'a')},
-                        {'output_root': str(regional_build.ROOT / 'pipeline')}]:
+                        {'output_root': str(regional_build.PACKAGE)}]:
             self.data = {**original, **changes}
             with self.assertRaises(ValueError):
                 self.run_assembly()
@@ -319,7 +319,7 @@ class AssemblyLifecycleTest(AssemblyFixture):
             options['observations'].update(exit_code=-9, peak_rss_bytes=12345,
                 sampled_peak_rss_bytes=12345, min_free_disk_bytes=1, stop_reason='disk_reserve')
             return -9, 12345
-        with patch('pipeline.regional_build._run_child', side_effect=stopped):
+        with patch('vertfinder_pipeline.regional_build._run_child', side_effect=stopped):
             with self.assertRaises(RuntimeError):
                 self.run_assembly()
         report = json.loads(next((self.root / 'combined-builds/combined/attempts').glob('*/report.json')).read_text())
@@ -365,7 +365,7 @@ class AssemblyLifecycleTest(AssemblyFixture):
                         f'open({str(marker)!r},"w").write("started")\ntime.sleep(60)\n')
         tool.chmod(0o755)
         env = {**os.environ, 'PATH': f'{directory}{os.pathsep}{os.environ["PATH"]}'}
-        command = [sys.executable, str(regional_build.ROOT / 'scripts/assemble-regions.py'),
+        command = [*regional_build.cli_command('assemble-regions'),
                    '--manifest', str(self.manifest)]
         child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
         try:
