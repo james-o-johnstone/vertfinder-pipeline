@@ -104,6 +104,6 @@ Leigh Woods".
 grade-adjusted distance, midpoint, pavement and steps flags), a `climbs_rtree` index
 over midpoints and `way_geometry` with each climb's segments and gradients.
 
-`--tiles` writes `gradients-ways.geojson` with one feature per climb for tippecanoe.
+`vertfinder-pipeline tiles` writes `gradients-ways.geojson` with one feature per climb for tippecanoe.
 Climbs under 500 m or 5% appear only from zoom 14. Don't pass `--drop-*-as-needed`
 to tippecanoe: an oversized tile should fail the build rather than silently drop climbs.
