@@ -26,9 +26,13 @@ def _coordinates(line):
     if not isinstance(line, list) or len(line) < 2:
         raise ValueError('Geometry must contain at least two coordinates')
     for position in line:
-        if (not isinstance(position, list) or len(position) != 2
-                or not all(_finite(value) for value in position)
-                or not -180 <= position[0] <= 180 or not -90 <= position[1] <= 90):
+        if (
+            not isinstance(position, list)
+            or len(position) != 2
+            or not all(_finite(value) for value in position)
+            or not -180 <= position[0] <= 180
+            or not -90 <= position[1] <= 90
+        ):
             raise ValueError('Invalid geometry coordinate')
 
 
@@ -46,20 +50,42 @@ def validate_database(path):
                 if db.execute(query).fetchone()[0]:
                     raise ValueError('Inconsistent climbs/geometry/RTree rows')
             count = 0
-            rows = db.execute('''SELECT c.way_id,c.dist_m,c.avg_grad,c.lat,c.lon,c.pavement,c.has_steps,c.gap_dist_m,
+            rows = db.execute("""SELECT c.way_id,c.dist_m,c.avg_grad,c.lat,c.lon,c.pavement,c.has_steps,c.gap_dist_m,
                                  g.geometry,r.min_lat,r.max_lat,r.min_lon,r.max_lon
                                  FROM climbs c JOIN way_geometry g ON c.way_id=g.way_id
-                                 JOIN climbs_rtree r ON r.id=c.rowid''')
-            for identifier, distance, gradient, lat, lon, pavement, steps, gap_distance, geometry, south, north, west, east in rows:
-                if (not isinstance(identifier, str) or not identifier
-                        or not all(_finite(value) for value in (distance, gradient, lat, lon, gap_distance))
-                        or not -90 <= lat <= 90 or not -180 <= lon <= 180
-                        or pavement not in (0, 1) or steps not in (0, 1)
-                        or not (process.meets_climb_minimum(distance, gradient)
-                                or steps and process.meets_climb_minimum(distance, gradient, steps_only=True))):
+                                 JOIN climbs_rtree r ON r.id=c.rowid""")
+            for (
+                identifier,
+                distance,
+                gradient,
+                lat,
+                lon,
+                pavement,
+                steps,
+                gap_distance,
+                geometry,
+                south,
+                north,
+                west,
+                east,
+            ) in rows:
+                if (
+                    not isinstance(identifier, str)
+                    or not identifier
+                    or not all(_finite(value) for value in (distance, gradient, lat, lon, gap_distance))
+                    or not -90 <= lat <= 90
+                    or not -180 <= lon <= 180
+                    or pavement not in (0, 1)
+                    or steps not in (0, 1)
+                    or not (
+                        process.meets_climb_minimum(distance, gradient)
+                        or (steps and process.meets_climb_minimum(distance, gradient, steps_only=True))
+                    )
+                ):
                     raise ValueError(f'Invalid hill statistics: {identifier}')
-                if not (south <= lat <= north and west <= lon <= east
-                        and north - south < .0001 and east - west < .0001):
+                if not (
+                    south <= lat <= north and west <= lon <= east and north - south < 0.0001 and east - west < 0.0001
+                ):
                     raise ValueError(f'RTree coordinates disagree: {identifier}')
                 segments = json.loads(geometry)
                 if not isinstance(segments, list) or not segments:
@@ -70,9 +96,11 @@ def validate_database(path):
                     if not _finite(segment['gradient']):
                         raise ValueError('Invalid segment gradient')
                     grad_dist.append((segment['gradient'], process._segment_dist(segment['coords'])))
-                if (abs(round(sum(dist for _, dist in grad_dist), 1) - distance) > .01
-                        or abs(round(process._bucketed_avg_grad(grad_dist), 2) - gradient) > .001
-                        or abs(round(gap_dist(grad_dist), 1) - gap_distance) > .01):
+                if (
+                    abs(round(sum(dist for _, dist in grad_dist), 1) - distance) > 0.01
+                    or abs(round(process._bucketed_avg_grad(grad_dist), 2) - gradient) > 0.001
+                    or abs(round(gap_dist(grad_dist), 1) - gap_distance) > 0.01
+                ):
                     raise ValueError(f'Geometry/statistics disagree: {identifier}')
                 count += 1
             return {'hill_count': count}
@@ -153,7 +181,9 @@ def _features(path):
 
 
 def _feature_hash(feature):
-    return hashlib.sha256(json.dumps(feature, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
+    return hashlib.sha256(
+        json.dumps(feature, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+    ).hexdigest()
 
 
 def validate_way_geojson(path, database):
@@ -161,19 +191,27 @@ def validate_way_geojson(path, database):
         with closing(_database(database)) as db:
             db.execute('CREATE TEMP TABLE expected_features (digest TEXT PRIMARY KEY, remaining INTEGER)')
             for identifier, highway, distance, gradient, pavement, steps, gap_distance, geometry in db.execute(
-                    '''SELECT c.way_id,c.highway,c.dist_m,c.avg_grad,c.pavement,c.has_steps,c.gap_dist_m,g.geometry
-                       FROM climbs c JOIN way_geometry g ON c.way_id=g.way_id'''):
-                for feature in process.way_tile_features(identifier, highway, distance, gradient, pavement, steps,
-                                                         json.loads(geometry), gap_distance):
-                    db.execute('''INSERT INTO expected_features VALUES (?,1)
-                                  ON CONFLICT(digest) DO UPDATE SET remaining=remaining+1''', (_feature_hash(feature),))
+                """SELECT c.way_id,c.highway,c.dist_m,c.avg_grad,c.pavement,c.has_steps,c.gap_dist_m,g.geometry
+                       FROM climbs c JOIN way_geometry g ON c.way_id=g.way_id"""
+            ):
+                for feature in process.way_tile_features(
+                    identifier, highway, distance, gradient, pavement, steps, json.loads(geometry), gap_distance
+                ):
+                    db.execute(
+                        """INSERT INTO expected_features VALUES (?,1)
+                                  ON CONFLICT(digest) DO UPDATE SET remaining=remaining+1""",
+                        (_feature_hash(feature),),
+                    )
             count = 0
             for feature in _features(path):
                 if feature.get('type') != 'Feature' or feature['geometry']['type'] != 'LineString':
                     raise ValueError('Invalid way tile feature')
                 _coordinates(feature['geometry']['coordinates'])
-                updated = db.execute('''UPDATE expected_features SET remaining=remaining-1
-                                        WHERE digest=? AND remaining>0''', (_feature_hash(feature),))
+                updated = db.execute(
+                    """UPDATE expected_features SET remaining=remaining-1
+                                        WHERE digest=? AND remaining>0""",
+                    (_feature_hash(feature),),
+                )
                 if not updated.rowcount:
                     raise ValueError('Extra, duplicate or changed way tile feature')
                 count += 1
@@ -185,8 +223,10 @@ def validate_way_geojson(path, database):
 
 
 def hash_artifacts(attempt, names):
-    return {name: {'sha256': hash_file(Path(attempt) / name), 'bytes': (Path(attempt) / name).stat().st_size}
-            for name in names}
+    return {
+        name: {'sha256': hash_file(Path(attempt) / name), 'bytes': (Path(attempt) / name).stat().st_size}
+        for name in names
+    }
 
 
 def validate_attempt(attempt, report):
@@ -203,16 +243,21 @@ def validate_attempt(attempt, report):
             raise ValueError(f'Missing or aliased artifact: {name}')
     if hash_artifacts(attempt, names) != report['artifacts']:
         raise ValueError('Artifact hashes/sizes disagree')
-    result = {**validate_database(attempt / 'climbs.db'),
-              **validate_way_geojson(attempt / 'gradients-ways.geojson', attempt / 'climbs.db')}
+    result = {
+        **validate_database(attempt / 'climbs.db'),
+        **validate_way_geojson(attempt / 'gradients-ways.geojson', attempt / 'climbs.db'),
+    }
     if any(result[key] != report.get(key) for key in result) or empty != (result['hill_count'] == 0):
         raise ValueError('Report counts/tile status disagree')
     if empty:
         if (attempt / 'gradients.pmtiles').exists():
             raise ValueError('Empty attempt must not contain PMTiles')
     else:
-        checked = subprocess.run(['node', str(PACKAGE / 'validate_pmtiles.mjs'),
-                                  str(attempt / 'gradients.pmtiles')], capture_output=True, text=True)
+        checked = subprocess.run(
+            ['node', str(PACKAGE / 'validate_pmtiles.mjs'), str(attempt / 'gradients.pmtiles')],
+            capture_output=True,
+            text=True,
+        )
         if checked.returncode:
             raise ValueError(f'PMTiles validation failed: {checked.stderr.strip()}')
         result['pmtiles'] = json.loads(checked.stdout)

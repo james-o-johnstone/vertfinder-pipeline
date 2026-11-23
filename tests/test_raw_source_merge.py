@@ -4,10 +4,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from vertfinder_pipeline import osm_extract
+from tests.osm_fixtures import Collector
 from tests.test_coverage_geometry import rectangle
 from tests.test_osm_extract import TIMESTAMP, write_pbf
-from tests.osm_fixtures import Collector
+from vertfinder_pipeline import osm_extract
 
 
 class RawSourceMergeTest(unittest.TestCase):
@@ -17,17 +17,24 @@ class RawSourceMergeTest(unittest.TestCase):
         self.root = Path(self.tmp.name).resolve()
         self.source = self.root / 'source.osm.pbf'
         self.output = self.root / 'merged.osm.pbf'
-        self.nodes = {1: (0, -2), 2: (0, 2), 3: (0, 0), 4: (0, .1),
-                      5: (1, 1), 6: (2, 2), 7: (3, 3), 8: (4, 4)}
-        self.ways = [(101, [1, 2], {'highway': 'path', 'name': 'Crossing'}),
-                     (102, [3, 4], {'highway': 'footway'}),
-                     (103, [5, 6], {'highway': 'steps'}),
-                     (104, [7, 8], {'highway': 'path'})]
+        self.nodes = {1: (0, -2), 2: (0, 2), 3: (0, 0), 4: (0, 0.1), 5: (1, 1), 6: (2, 2), 7: (3, 3), 8: (4, 4)}
+        self.ways = [
+            (101, [1, 2], {'highway': 'path', 'name': 'Crossing'}),
+            (102, [3, 4], {'highway': 'footway'}),
+            (103, [5, 6], {'highway': 'steps'}),
+            (104, [7, 8], {'highway': 'path'}),
+        ]
         write_pbf(self.source, self.nodes, self.ways)
 
     def prepare(self, sources=None, **options):
-        return osm_extract.prepare_osm_extract(sources or [self.source], self.output,
-                    expected_timestamp=TIMESTAMP, min_free_disk_gib=0, all_highways=True, **options)
+        return osm_extract.prepare_osm_extract(
+            sources or [self.source],
+            self.output,
+            expected_timestamp=TIMESTAMP,
+            min_free_disk_gib=0,
+            all_highways=True,
+            **options,
+        )
 
     def test_raw_union_retains_all_highways_and_references_without_location_index(self):
         with patch('osmium.index.create_map', side_effect=AssertionError('Raw merge created a location index')):
@@ -57,7 +64,7 @@ class RawSourceMergeTest(unittest.TestCase):
 
     def test_conflicting_node_copy_is_detected_without_geometry_lookup(self):
         other = self.root / 'other.osm.pbf'
-        write_pbf(other, {**self.nodes, 1: (.01, -2)}, self.ways)
+        write_pbf(other, {**self.nodes, 1: (0.01, -2)}, self.ways)
         with self.assertRaisesRegex(ValueError, '[Cc]onflict.*node.*1'):
             self.prepare([self.source, other])
         self.assertFalse(self.output.exists())
@@ -74,7 +81,7 @@ class RawSourceMergeTest(unittest.TestCase):
         self.assertFalse(self.output.exists())
 
     def test_polygon_or_nonzero_context_cannot_be_combined_with_raw_mode(self):
-        for options in ({'coverage': rectangle(-1, -1, 1, 1)}, {'context_degrees': .05}):
+        for options in ({'coverage': rectangle(-1, -1, 1, 1)}, {'context_degrees': 0.05}):
             with self.subTest(options=options), self.assertRaises(ValueError):
                 self.prepare(**options)
         self.assertFalse(self.output.exists())
@@ -83,6 +90,7 @@ class RawSourceMergeTest(unittest.TestCase):
         original = osm_extract.hash_file
         source_reads = 0
         changed = False
+
         def hash_recipe(path):
             nonlocal source_reads, changed
             digest = original(path)
@@ -93,6 +101,7 @@ class RawSourceMergeTest(unittest.TestCase):
             if changed and Path(path).name == 'osm_extract.py':
                 return 'f' * 64
             return digest
+
         with patch('vertfinder_pipeline.osm_extract.hash_file', side_effect=hash_recipe):
             with self.assertRaisesRegex(ValueError, '[Pp]roducer|recipe'):
                 self.prepare()

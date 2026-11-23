@@ -1,20 +1,28 @@
-from contextlib import closing
 import json
-from pathlib import Path
 import sqlite3
+from contextlib import closing
+from pathlib import Path
 
 CORE_MODEL = 'native-node-v1'
 SOURCES = {'viewfinder', 'copernicus'}
 
 
 def _checked(value):
-    if (not isinstance(value, dict) or value.get('version') != 1
-            or not isinstance(value.get('elevationSources'), list)
-            or any(not isinstance(source, str) or source not in SOURCES for source in value['elevationSources'])
-            or not isinstance(value.get('coreModel'), str) or type(value.get('complete')) is not bool):
+    if (
+        not isinstance(value, dict)
+        or value.get('version') != 1
+        or not isinstance(value.get('elevationSources'), list)
+        or any(not isinstance(source, str) or source not in SOURCES for source in value['elevationSources'])
+        or not isinstance(value.get('coreModel'), str)
+        or type(value.get('complete')) is not bool
+    ):
         raise ValueError('Invalid dataset provenance')
-    return {'version': 1, 'elevationSources': sorted(set(value['elevationSources'])),
-            'coreModel': value['coreModel'], 'complete': value['complete']}
+    return {
+        'version': 1,
+        'elevationSources': sorted(set(value['elevationSources'])),
+        'coreModel': value['coreModel'],
+        'complete': value['complete'],
+    }
 
 
 def read_metadata(path):
@@ -30,14 +38,19 @@ def write_metadata(path, sources, *, core_model=CORE_MODEL, complete=True):
     value = _checked({'version': 1, 'elevationSources': list(sources), 'coreModel': core_model, 'complete': complete})
     with closing(sqlite3.connect(path)) as db, db:
         db.execute('CREATE TABLE IF NOT EXISTS dataset_metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL)')
-        db.execute("INSERT INTO dataset_metadata VALUES ('provenance',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                   (json.dumps(value, sort_keys=True, separators=(',', ':')),))
+        db.execute(
+            "INSERT INTO dataset_metadata VALUES ('provenance',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (json.dumps(value, sort_keys=True, separators=(',', ':')),),
+        )
     return value
 
 
 def merge_metadata(values):
     values = [_checked(value) for value in values]
     models = {value['coreModel'] for value in values}
-    return {'version': 1, 'elevationSources': sorted({source for value in values for source in value['elevationSources']}),
-            'coreModel': next(iter(models)) if len(models) == 1 else 'mixed',
-            'complete': bool(values) and all(value['complete'] for value in values)}
+    return {
+        'version': 1,
+        'elevationSources': sorted({source for value in values for source in value['elevationSources']}),
+        'coreModel': next(iter(models)) if len(models) == 1 else 'mixed',
+        'complete': bool(values) and all(value['complete'] for value in values),
+    }

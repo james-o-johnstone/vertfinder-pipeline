@@ -13,8 +13,9 @@ from .regional_build import _fields, _finite, atomic_json, read_json
 
 
 def osm_timestamp(path):
-    with osmium.io.Reader(osmium.io.File(str(path), 'pbf'), osmium.osm.NOTHING,
-                          thread_pool=osmium.io.ThreadPool(2)) as reader:
+    with osmium.io.Reader(
+        osmium.io.File(str(path), 'pbf'), osmium.osm.NOTHING, thread_pool=osmium.io.ThreadPool(2)
+    ) as reader:
         header = reader.header()
         if header.has_multiple_object_versions:
             raise ValueError('History inputs are not supported')
@@ -35,13 +36,18 @@ def _source(source):
     if not isinstance(source['url'], str):
         raise ValueError('Source URL must be text')
     url = urlparse(source['url'])
-    if (url.scheme != 'https' and not (url.scheme == 'http' and url.hostname in ('127.0.0.1', 'localhost'))
-            or not re.search(r'-\d{6}\.osm\.pbf$', url.path) or url.query or url.fragment or url.username):
+    if (
+        (url.scheme != 'https' and not (url.scheme == 'http' and url.hostname in ('127.0.0.1', 'localhost')))
+        or not re.search(r'-\d{6}\.osm\.pbf$', url.path)
+        or url.query
+        or url.fragment
+        or url.username
+    ):
         raise ValueError('An immutable dated HTTPS PBF URL is required')
 
 
 def _disk(path, remaining, reserve):
-    if shutil.disk_usage(path).free < remaining + reserve * 1024 ** 3:
+    if shutil.disk_usage(path).free < remaining + reserve * 1024**3:
         raise ValueError('Insufficient free disk for download and reserve')
 
 
@@ -63,7 +69,9 @@ def _verify(path, source, expected_timestamp):
 
 def acquire_source(source, output_root, expected_timestamp, min_free_disk_gib=30, session=None):
     _source(source)
-    if not isinstance(expected_timestamp, str) or not re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', expected_timestamp):
+    if not isinstance(expected_timestamp, str) or not re.fullmatch(
+        r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', expected_timestamp
+    ):
         raise ValueError('Expected timestamp must be UTC ISO 8601')
     if not _finite(min_free_disk_gib) or min_free_disk_gib < 0:
         raise ValueError('Disk reserve must be finite and nonnegative')
@@ -139,8 +147,14 @@ def acquire_source(source, output_root, expected_timestamp, min_free_disk_gib=30
                 if owned_session:
                     client.close()
             partial.replace(output)
-        report = {'status': 'completed', 'source': source, 'path': str(output), **verified,
-                  'bytes': output.stat().st_size, 'elapsed_seconds': round(time.monotonic() - started, 3)}
+        report = {
+            'status': 'completed',
+            'source': source,
+            'path': str(output),
+            **verified,
+            'bytes': output.stat().st_size,
+            'elapsed_seconds': round(time.monotonic() - started, 3),
+        }
         atomic_json(report_path, report)
         return {**report, 'status': 'reused' if reused else 'completed'}
 
@@ -148,7 +162,12 @@ def acquire_source(source, output_root, expected_timestamp, min_free_disk_gib=30
 def acquire_manifest(path):
     path = Path(path).resolve()
     config = read_json(path)
-    _fields(config, {'version', 'output_root', 'expected_timestamp', 'sources'}, {'min_free_disk_gib'}, 'acquisition manifest')
+    _fields(
+        config,
+        {'version', 'output_root', 'expected_timestamp', 'sources'},
+        {'min_free_disk_gib'},
+        'acquisition manifest',
+    )
     if type(config['version']) is not int or config['version'] != 1:
         raise ValueError('Acquisition manifest version must be 1')
     sources = config['sources']

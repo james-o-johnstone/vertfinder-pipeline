@@ -1,4 +1,6 @@
 """Approximation of Strava's published GAP curve, stored in gap_model.json."""
+
+import itertools
 import json
 from pathlib import Path
 
@@ -13,7 +15,7 @@ def _lerp(a, b, grade):
 def gap_factor(grade_pct):
     if grade_pct <= POINTS[0][0]:
         return _lerp(POINTS[0], POINTS[1], grade_pct)
-    for a, b in zip(POINTS, POINTS[1:]):
+    for a, b in itertools.pairwise(POINTS):
         if grade_pct <= b[0]:
             return _lerp(a, b, grade_pct)
     return _lerp(POINTS[-2], POINTS[-1], grade_pct)

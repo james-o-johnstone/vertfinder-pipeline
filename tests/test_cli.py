@@ -8,8 +8,17 @@ from pathlib import Path
 
 from vertfinder_pipeline import cli
 
-COMMANDS = ('process', 'tiles', 'download-elevation', 'places', 'acquire-sources', 'prepare-extract',
-            'prepare-groups', 'build-regions', 'assemble-regions')
+COMMANDS = (
+    'process',
+    'tiles',
+    'download-elevation',
+    'places',
+    'acquire-sources',
+    'prepare-extract',
+    'prepare-groups',
+    'build-regions',
+    'assemble-regions',
+)
 
 
 class CliTest(unittest.TestCase):
@@ -17,25 +26,39 @@ class CliTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             for command in COMMANDS:
                 with self.subTest(command=command):
-                    result = subprocess.run([sys.executable, '-m', 'vertfinder_pipeline', command, '--help'],
-                                            cwd=directory, capture_output=True, text=True, timeout=15)
+                    result = subprocess.run(
+                        [sys.executable, '-m', 'vertfinder_pipeline', command, '--help'],
+                        cwd=directory,
+                        capture_output=True,
+                        text=True,
+                        timeout=15,
+                    )
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertIn('usage: vertfinder-pipeline', result.stdout)
 
     def test_process_defaults_to_viewfinder_in_the_current_directory(self):
         args = cli.build_parser().parse_args(['process', '--osm-file', 'input.osm'])
-        self.assertEqual((args.elevation_source, args.output_dir, args.elevation_cache), ('viewfinder', Path('.'), None))
+        self.assertEqual((args.elevation_source, args.output_dir, args.elevation_cache), ('viewfinder', Path(), None))
 
     def test_invalid_arguments_exit_with_usage(self):
-        for argv in ([], ['process'], ['process', '--osm-file', 'x', '--elevation-source', 'other'],
-                     ['download-elevation'], ['prepare-extract', '--source', 'a', '--output', 'b'],
-                     ['build-regions']):
+        for argv in (
+            [],
+            ['process'],
+            ['process', '--osm-file', 'x', '--elevation-source', 'other'],
+            ['download-elevation'],
+            ['prepare-extract', '--source', 'a', '--output', 'b'],
+            ['build-regions'],
+        ):
             with self.subTest(argv=argv), redirect_stderr(StringIO()), self.assertRaises(SystemExit) as raised:
                 cli.main(argv)
             self.assertEqual(raised.exception.code, 2)
 
     def test_command_errors_are_reported_without_a_traceback(self):
-        with tempfile.TemporaryDirectory() as directory, redirect_stdout(StringIO()), redirect_stderr(StringIO()) as error:
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            redirect_stdout(StringIO()),
+            redirect_stderr(StringIO()) as error,
+        ):
             code = cli.main(['process', '--osm-file', str(Path(directory) / 'absent.osm'), '--output-dir', directory])
         self.assertEqual(code, 1)
         self.assertEqual(error.getvalue(), f'ValueError: OSM file not found: {Path(directory) / "absent.osm"}\n')

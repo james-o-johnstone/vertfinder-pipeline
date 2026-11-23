@@ -1,3 +1,4 @@
+import itertools
 import json
 import random
 import sqlite3
@@ -7,15 +8,16 @@ import unittest
 from contextlib import closing, redirect_stdout
 from io import StringIO
 from pathlib import Path
-from unittest.mock import patch
 from types import SimpleNamespace
+from typing import ClassVar
+from unittest.mock import patch
 
 import numpy as np
 
-from vertfinder_pipeline import process
-from tests.test_elevation_sources import response, write_tile
 from tests.osm_fixtures import write_osm
+from tests.test_elevation_sources import response, write_tile
 from tests.test_way_chaining import _way as _source_way
+from vertfinder_pipeline import process
 
 
 def _way(way_id, pavement=False):
@@ -52,7 +54,9 @@ class ElevationSourceDispatchTest(unittest.TestCase):
         with patch('vertfinder_pipeline.elevation_sources.requests.get', return_value=response(fixture)):
             process.download_elevation((-2.9, 51.1, -2.1, 51.9), source='copernicus', cache_dir=new_cache)
         self.assertEqual(len(list(new_cache.glob('*.tif'))), 1)
-        np.testing.assert_array_equal(process.lookup_elevations([51.5], [-2.5], source='copernicus', cache_dir=new_cache), [15])
+        np.testing.assert_array_equal(
+            process.lookup_elevations([51.5], [-2.5], source='copernicus', cache_dir=new_cache), [15]
+        )
 
     def test_default_build_uses_viewfinder_cache(self):
         osm = self.root / 'input.osm'
@@ -73,18 +77,25 @@ class ProcessorFixture(unittest.TestCase):
         self.cache = self.root / 'cache'
         self.cache.mkdir()
         self.raster = write_tile(self.cache, values=((0, 30000), (0, 30000)))
-        self.osm = write_osm(self.root / 'input.osm',
-                             {1: (51.5, -2.7), 2: (51.5, -2.696), 3: (51.5, -2.692)},
-                             [{'id': 101, 'nodes': [1, 2, 3], 'tags': {'highway': 'path'}}])
+        self.osm = write_osm(
+            self.root / 'input.osm',
+            {1: (51.5, -2.7), 2: (51.5, -2.696), 3: (51.5, -2.692)},
+            [{'id': 101, 'nodes': [1, 2, 3], 'tags': {'highway': 'path'}}],
+        )
 
     def run_build(self, output, osm_file=None):
-        with redirect_stdout(StringIO()), patch('vertfinder_pipeline.elevation_sources.requests.get', side_effect=AssertionError('unexpected HTTP')):
+        with (
+            redirect_stdout(StringIO()),
+            patch('vertfinder_pipeline.elevation_sources.requests.get', side_effect=AssertionError('unexpected HTTP')),
+        ):
             process.run_process(osm_file or self.osm, output, elevation_source='copernicus', elevation_cache=self.cache)
 
     def rows(self, directory):
         with closing(sqlite3.connect(directory / 'climbs.db')) as db:
-            return {table: db.execute(f'SELECT * FROM {table} ORDER BY 1').fetchall()
-                    for table in ('climbs', 'way_geometry', 'climbs_rtree')}
+            return {
+                table: db.execute(f'SELECT * FROM {table} ORDER BY 1').fetchall()
+                for table in ('climbs', 'way_geometry', 'climbs_rtree')
+            }
 
 
 class ProcessorPathTest(ProcessorFixture):
@@ -150,12 +161,22 @@ class ProcessorPathTest(ProcessorFixture):
 
 class ProcessorBuildTest(ProcessorFixture):
     def test_nonqualifying_and_disconnected_ways(self):
-        write_osm(self.osm, {1: (51.5, -2.7), 2: (51.5, -2.696),
-                             3: (51.6, -2.7), 4: (51.6, -2.696),
-                             5: (51.55, -2.7), 6: (51.55, -2.6999)},
-                  [{'id': 101, 'nodes': [1, 2], 'tags': {'highway': 'path'}},
-                   {'id': 102, 'nodes': [3, 4], 'tags': {'highway': 'path'}},
-                   {'id': 103, 'nodes': [5, 6], 'tags': {'highway': 'path'}}])
+        write_osm(
+            self.osm,
+            {
+                1: (51.5, -2.7),
+                2: (51.5, -2.696),
+                3: (51.6, -2.7),
+                4: (51.6, -2.696),
+                5: (51.55, -2.7),
+                6: (51.55, -2.6999),
+            },
+            [
+                {'id': 101, 'nodes': [1, 2], 'tags': {'highway': 'path'}},
+                {'id': 102, 'nodes': [3, 4], 'tags': {'highway': 'path'}},
+                {'id': 103, 'nodes': [5, 6], 'tags': {'highway': 'path'}},
+            ],
+        )
         self.run_build(self.root / 'build')
         self.assertEqual(len(self.rows(self.root / 'build')['climbs']), 2)
 
@@ -183,13 +204,14 @@ class WayGeometryTest(unittest.TestCase):
 
     def test_writes_segments_in_way_order(self):
         self._write(_way('123_4'))
-        (geometry,) = self.db.execute(
-            'SELECT geometry FROM way_geometry WHERE way_id = ?', ('123_4',)
-        ).fetchone()
-        self.assertEqual(json.loads(geometry), [
-            {'coords': [[-2.60, 51.45], [-2.59, 51.45]], 'gradient': 5.0},
-            {'coords': [[-2.59, 51.45], [-2.58, 51.46]], 'gradient': -2.5},
-        ])
+        (geometry,) = self.db.execute('SELECT geometry FROM way_geometry WHERE way_id = ?', ('123_4',)).fetchone()
+        self.assertEqual(
+            json.loads(geometry),
+            [
+                {'coords': [[-2.60, 51.45], [-2.59, 51.45]], 'gradient': 5.0},
+                {'coords': [[-2.59, 51.45], [-2.58, 51.46]], 'gradient': -2.5},
+            ],
+        )
 
     def test_numeric_way_id_joins_to_climbs_row(self):
         self._write(_way(987654))
@@ -201,9 +223,9 @@ class WayGeometryTest(unittest.TestCase):
 
     def test_indexes_midpoint_in_rtree(self):
         self._write(_way('123_4'))
-        query = '''
+        query = """
             SELECT c.way_id FROM climbs_rtree r JOIN climbs c ON c.rowid = r.id
-             WHERE r.max_lat >= ? AND r.min_lat <= ? AND r.max_lon >= ? AND r.min_lon <= ?'''
+             WHERE r.max_lat >= ? AND r.min_lat <= ? AND r.max_lon >= ? AND r.min_lon <= ?"""
         self.assertEqual(self.db.execute(query, (51.44, 51.46, -2.60, -2.58)).fetchall(), [('123_4',)])
         self.assertEqual(self.db.execute(query, (55.0, 56.0, -4.0, -3.0)).fetchall(), [])
 
@@ -220,8 +242,11 @@ class WayGeometryTest(unittest.TestCase):
         self.assertEqual(rows, [('1', 1), ('2', 0)])
 
     def test_stores_steps_flag_when_any_source_part_is_steps(self):
-        stepped = {**_way('1'), 'highway': 'path', 'source_parts': [
-            {'tags': {'highway': 'path'}}, {'tags': {'highway': 'steps'}}]}
+        stepped = {
+            **_way('1'),
+            'highway': 'path',
+            'source_parts': [{'tags': {'highway': 'path'}}, {'tags': {'highway': 'steps'}}],
+        }
         unstepped = {**_way('2'), 'highway': 'path', 'source_parts': [{'tags': {'highway': 'path'}}]}
         self._write(stepped)
         self._write(unstepped)
@@ -236,38 +261,48 @@ SEG_C = {'coords': [[-2.50, 51.40], [-2.49, 51.41]], 'gradient': 8.0}
 
 
 class WayTileFeaturesTest(unittest.TestCase):
-    def _features(self, segments, way_id='123', dist_m=800.0, avg_grad=6.5, pavement=False, gap_dist_m=1000.0,
-                  steps=False):
+    def _features(
+        self, segments, way_id='123', dist_m=800.0, avg_grad=6.5, pavement=False, gap_dist_m=1000.0, steps=False
+    ):
         return process.way_tile_features(way_id, 'tertiary', dist_m, avg_grad, pavement, steps, segments, gap_dist_m)
 
     def test_touching_segments_join_into_one_line(self):
         (feature,) = self._features([SEG_A, SEG_B])
-        self.assertEqual(feature['geometry'], {
-            'type': 'LineString',
-            'coordinates': [[-2.60, 51.45], [-2.59, 51.45], [-2.58, 51.46]],
-        })
+        self.assertEqual(
+            feature['geometry'],
+            {
+                'type': 'LineString',
+                'coordinates': [[-2.60, 51.45], [-2.59, 51.45], [-2.58, 51.46]],
+            },
+        )
 
     def test_non_touching_segments_become_separate_lines_with_same_properties(self):
         features = self._features([SEG_A, SEG_B, SEG_C])
-        self.assertEqual([f['geometry']['coordinates'] for f in features], [
-            [[-2.60, 51.45], [-2.59, 51.45], [-2.58, 51.46]],
-            [[-2.50, 51.40], [-2.49, 51.41]],
-        ])
+        self.assertEqual(
+            [f['geometry']['coordinates'] for f in features],
+            [
+                [[-2.60, 51.45], [-2.59, 51.45], [-2.58, 51.46]],
+                [[-2.50, 51.40], [-2.49, 51.41]],
+            ],
+        )
         self.assertEqual([f['geometry']['type'] for f in features], ['LineString', 'LineString'])
         self.assertEqual(features[0]['properties'], features[1]['properties'])
 
     def test_properties_are_exactly_the_per_way_fields(self):
         (feature,) = self._features([SEG_A])
-        self.assertEqual(feature['properties'], {
-            'wayId': 123,
-            'highway': 'tertiary',
-            'wayDist': 800.0,
-            'wayAvgGrad': 6.5,
-            'wayGapDist': 1000.0,
-            'colorAvg': process.gradient_color(6.5),
-            'pavement': False,
-            'steps': False,
-        })
+        self.assertEqual(
+            feature['properties'],
+            {
+                'wayId': 123,
+                'highway': 'tertiary',
+                'wayDist': 800.0,
+                'wayAvgGrad': 6.5,
+                'wayGapDist': 1000.0,
+                'colorAvg': process.gradient_color(6.5),
+                'pavement': False,
+                'steps': False,
+            },
+        )
 
     def test_pavement_flag_is_a_property(self):
         (feature,) = self._features([SEG_A], pavement=True)
@@ -388,7 +423,9 @@ class BuildWayTilesGeojsonTest(unittest.TestCase):
         self.assertEqual(count, 2)
         self.assertEqual(collection['type'], 'FeatureCollection')
         self.assertEqual(
-            sorted(f['properties']['wayId'] for f in collection['features'] if isinstance(f['properties']['wayId'], int)),
+            sorted(
+                f['properties']['wayId'] for f in collection['features'] if isinstance(f['properties']['wayId'], int)
+            ),
             [987654],
         )
         self.assertEqual(
@@ -403,13 +440,19 @@ class BuildWayTilesGeojsonTest(unittest.TestCase):
 
 
 class ShortStaircaseTest(unittest.TestCase):
-    LATITUDES = [51.44, 51.440195, 51.44039, 51.440585]
-    LONGITUDES = [-2.58] * 4
-    ELEVATIONS = [0.0, 10.0, 20.0, 30.0]
+    LATITUDES: ClassVar[list[float]] = [51.44, 51.440195, 51.44039, 51.440585]
+    LONGITUDES: ClassVar[list[float]] = [-2.58] * 4
+    ELEVATIONS: ClassVar[list[float]] = [0.0, 10.0, 20.0, 30.0]
 
     def way(self, highway):
-        return {'id': 7, 'name': '', 'highway': highway, 'nodes': [0, 1, 2, 3], 'pavement': False,
-                'source_parts': [{'tags': {'highway': highway}}]}
+        return {
+            'id': 7,
+            'name': '',
+            'highway': highway,
+            'nodes': [0, 1, 2, 3],
+            'pavement': False,
+            'source_parts': [{'tags': {'highway': highway}}],
+        }
 
     def test_staircase_qualifies_by_height_gained_instead_of_length(self):
         self.assertTrue(process.meets_climb_minimum(65, 40, steps_only=True))
@@ -426,8 +469,9 @@ class ShortStaircaseTest(unittest.TestCase):
         self.assertFalse(process.all_steps(self.way('path')))
 
     def test_short_staircase_is_kept_whole_by_core_trimming(self):
-        (way,) = process.trim_ways_to_climb_cores([self.way('steps')], self.LATITUDES, self.LONGITUDES,
-                                                  self.ELEVATIONS, quiet=True)
+        (way,) = process.trim_ways_to_climb_cores(
+            [self.way('steps')], self.LATITUDES, self.LONGITUDES, self.ELEVATIONS, quiet=True
+        )
         self.assertTrue(way.get('climb', True))
 
     def test_short_staircase_is_written_but_short_path_is_not(self):
@@ -446,8 +490,12 @@ if __name__ == '__main__':
 
 class IsRunnableWayTest(unittest.TestCase):
     def test_excludes_explicit_t3_to_t6(self):
-        for scale in ('demanding_mountain_hiking', 'alpine_hiking',
-                      'demanding_alpine_hiking', 'difficult_alpine_hiking'):
+        for scale in (
+            'demanding_mountain_hiking',
+            'alpine_hiking',
+            'demanding_alpine_hiking',
+            'difficult_alpine_hiking',
+        ):
             with self.subTest(scale=scale):
                 self.assertFalse(process.is_runnable_way({'highway': 'path', 'sac_scale': scale}))
 
@@ -458,8 +506,11 @@ class IsRunnableWayTest(unittest.TestCase):
                 self.assertFalse(process.is_runnable_way({'highway': 'path', 'sac_scale': scale, 'foot': 'no'}))
 
     def test_technical_exclusion_wins_over_foot_permission(self):
-        self.assertFalse(process.is_runnable_way({
-            'highway': 'path', 'sac_scale': 'demanding_mountain_hiking', 'foot': 'yes', 'access': 'private'}))
+        self.assertFalse(
+            process.is_runnable_way(
+                {'highway': 'path', 'sac_scale': 'demanding_mountain_hiking', 'foot': 'yes', 'access': 'private'}
+            )
+        )
 
     def test_public_road_is_runnable(self):
         self.assertTrue(process.is_runnable_way({'highway': 'residential'}))
@@ -515,73 +566,133 @@ class SourceExtractionTest(unittest.TestCase):
 
     def test_real_osm_preserves_large_ids_and_distinct_same_coordinate_nodes(self):
         ways, lat, lon = self.extract(
-            {9000000002: (51, -2), 9000000003: (51, -1.999),
-             9000000004: (51, -1.999), 9000000005: (51, -1.998)},
-            [{'id': 9000000001, 'nodes': [9000000002, 9000000003],
-              'tags': {'highway': 'path', 'name': 'Oak', 'surface': 'gravel', 'bridge': 'yes',
-                       'foot:conditional': 'yes @ daylight', 'fixme': 'unrelated'}},
-             {'id': 9000000009, 'nodes': [9000000004, 9000000005],
-              'tags': {'highway': 'cycleway', 'surface': 'asphalt'}},
-             {'id': 9000000011, 'nodes': [9000000003, 9000000004], 'tags': {'highway': 'steps'}},
-             {'id': 9000000012, 'nodes': [9000000004, 9000000005],
-              'tags': {'highway': 'path', 'sac_scale': 'alpine_hiking'}}])
+            {9000000002: (51, -2), 9000000003: (51, -1.999), 9000000004: (51, -1.999), 9000000005: (51, -1.998)},
+            [
+                {
+                    'id': 9000000001,
+                    'nodes': [9000000002, 9000000003],
+                    'tags': {
+                        'highway': 'path',
+                        'name': 'Oak',
+                        'surface': 'gravel',
+                        'bridge': 'yes',
+                        'foot:conditional': 'yes @ daylight',
+                        'fixme': 'unrelated',
+                    },
+                },
+                {
+                    'id': 9000000009,
+                    'nodes': [9000000004, 9000000005],
+                    'tags': {'highway': 'cycleway', 'surface': 'asphalt'},
+                },
+                {'id': 9000000011, 'nodes': [9000000003, 9000000004], 'tags': {'highway': 'steps'}},
+                {
+                    'id': 9000000012,
+                    'nodes': [9000000004, 9000000005],
+                    'tags': {'highway': 'path', 'sac_scale': 'alpine_hiking'},
+                },
+            ],
+        )
         self.assertEqual(len(ways), 3)
         self.assertEqual(len(lat), 4)
         self.assertNotEqual(ways[0]['nodes'][-1], ways[1]['nodes'][0])
         self.assertEqual(lon[ways[0]['nodes'][-1]], lon[ways[1]['nodes'][0]])
-        self.assertEqual(ways[0]['source_parts'], [{
-            'way_id': 9000000001, 'start': 0, 'end': 1, 'source_start': 0, 'source_end': 1,
-            'reversed': False, 'pavement': False,
-            'tags': {'highway': 'path', 'name': 'Oak', 'surface': 'gravel', 'bridge': 'yes',
-                     'foot:conditional': 'yes @ daylight'}}])
+        self.assertEqual(
+            ways[0]['source_parts'],
+            [
+                {
+                    'way_id': 9000000001,
+                    'start': 0,
+                    'end': 1,
+                    'source_start': 0,
+                    'source_end': 1,
+                    'reversed': False,
+                    'pavement': False,
+                    'tags': {
+                        'highway': 'path',
+                        'name': 'Oak',
+                        'surface': 'gravel',
+                        'bridge': 'yes',
+                        'foot:conditional': 'yes @ daylight',
+                    },
+                }
+            ],
+        )
         self.assertEqual(ways[1]['source_parts'][0]['tags']['surface'], 'asphalt')
         self.assertEqual(ways[2]['highway'], 'steps')
 
     def test_separately_mapped_pavement_is_a_road_with_a_pavement(self):
-        ways, _, _ = self.extract({1: (51, -2), 2: (51, -1.999), 3: (51, -1.998)},
-                                  [{'id': 10, 'nodes': [1, 2], 'tags': {'highway': 'footway', 'footway': 'sidewalk'}},
-                                   {'id': 11, 'nodes': [2, 3], 'tags': {'highway': 'footway'}}])
+        ways, _, _ = self.extract(
+            {1: (51, -2), 2: (51, -1.999), 3: (51, -1.998)},
+            [
+                {'id': 10, 'nodes': [1, 2], 'tags': {'highway': 'footway', 'footway': 'sidewalk'}},
+                {'id': 11, 'nodes': [2, 3], 'tags': {'highway': 'footway'}},
+            ],
+        )
         self.assertEqual([(w['highway'], w['pavement']) for w in ways], [('sidewalk', True), ('footway', False)])
         self.assertEqual(ways[0]['source_parts'][0]['tags']['highway'], 'sidewalk')
 
     def test_steps_retain_access_indoor_and_difficulty_exclusions(self):
         ways, _, _ = self.extract(
             {1: (50.2, -5.5), 2: (50.201, -5.5)},
-            [{'id': index, 'nodes': [1, 2], 'tags': {'highway': 'steps', **tags}}
-             for index, tags in enumerate(({}, {'foot': 'no'}, {'access': 'private'},
-                                            {'indoor': 'yes'}, {'area': 'yes'},
-                                            {'sac_scale': 'alpine_hiking'}), 1)])
+            [
+                {'id': index, 'nodes': [1, 2], 'tags': {'highway': 'steps', **tags}}
+                for index, tags in enumerate(
+                    (
+                        {},
+                        {'foot': 'no'},
+                        {'access': 'private'},
+                        {'indoor': 'yes'},
+                        {'area': 'yes'},
+                        {'sac_scale': 'alpine_hiking'},
+                    ),
+                    1,
+                )
+            ],
+        )
         self.assertEqual([way['id'] for way in ways], [1])
 
     def test_bbox_drop_does_not_claim_artificial_edge_as_source(self):
-        ways, _, _ = self.extract({1: (0, 0), 2: (5, 5), 3: (0, .001), 4: (0, .002)},
-                                 [{'id': 7, 'nodes': [1, 2, 3, 4], 'tags': {'highway': 'path'}}],
-                                 bbox=(-1, -1, 1, 1))
+        ways, _, _ = self.extract(
+            {1: (0, 0), 2: (5, 5), 3: (0, 0.001), 4: (0, 0.002)},
+            [{'id': 7, 'nodes': [1, 2, 3, 4], 'tags': {'highway': 'path'}}],
+            bbox=(-1, -1, 1, 1),
+        )
         self.assertEqual(list(ways[0]['nodes']), [0, 1, 2])
         parts = ways[0]['source_parts']
-        self.assertEqual([(part['start'], part['end'], part['source_start'], part['source_end'])
-                          for part in parts], [(1, 2, 2, 3)])
+        self.assertEqual(
+            [(part['start'], part['end'], part['source_start'], part['source_end']) for part in parts], [(1, 2, 2, 3)]
+        )
 
     def test_invalid_callback_location_retains_source_ordinals(self):
-        nodes = [SimpleNamespace(ref=i, location=SimpleNamespace(
-            valid=lambda i=i: i != 2, lat=51, lon=-2 + i * .001)) for i in (1, 2, 3, 4)]
+        nodes = [
+            SimpleNamespace(ref=i, location=SimpleNamespace(valid=lambda i=i: i != 2, lat=51, lon=-2 + i * 0.001))
+            for i in (1, 2, 3, 4)
+        ]
         handler = process.WayHandler()
         handler.way(SimpleNamespace(id=7, nodes=nodes, tags={'highway': 'path'}))
         parts = handler.ways[0]['source_parts']
-        self.assertEqual([(part['start'], part['end'], part['source_start'], part['source_end'])
-                          for part in parts], [(1, 2, 2, 3)])
+        self.assertEqual(
+            [(part['start'], part['end'], part['source_start'], part['source_end']) for part in parts], [(1, 2, 2, 3)]
+        )
 
     def test_missing_node_reference_records_gap_without_changing_parser_policy(self):
-        ways, _, _ = self.extract({1: (51, -2), 3: (51, -1.999), 4: (51, -1.998)},
-                                 [{'id': 7, 'nodes': [1, 99, 3, 4], 'tags': {'highway': 'path'}}])
-        self.assertEqual([(part['start'], part['end'], part['source_start'], part['source_end'])
-                          for part in ways[0]['source_parts']], [(1, 2, 2, 3)])
+        ways, _, _ = self.extract(
+            {1: (51, -2), 3: (51, -1.999), 4: (51, -1.998)},
+            [{'id': 7, 'nodes': [1, 99, 3, 4], 'tags': {'highway': 'path'}}],
+        )
+        self.assertEqual(
+            [
+                (part['start'], part['end'], part['source_start'], part['source_end'])
+                for part in ways[0]['source_parts']
+            ],
+            [(1, 2, 2, 3)],
+        )
 
     def test_invalid_osm_preserves_parse_failure(self):
         self.path.write_text('<osm version="0.6"><way')
-        with self.assertRaisesRegex(SystemExit, 'Failed to parse OSM file'):
-            with redirect_stdout(StringIO()):
-                process.extract_ways(self.path)
+        with self.assertRaisesRegex(SystemExit, 'Failed to parse OSM file'), redirect_stdout(StringIO()):
+            process.extract_ways(self.path)
 
 
 class HighwayOfTest(unittest.TestCase):
@@ -589,24 +700,39 @@ class HighwayOfTest(unittest.TestCase):
         self.assertEqual(process.highway_of({'highway': 'footway', 'footway': 'sidewalk'}), 'sidewalk')
 
     def test_other_ways_keep_their_highway(self):
-        for tags in ({'highway': 'footway'}, {'highway': 'footway', 'footway': 'path'},
-                     {'highway': 'residential', 'footway': 'sidewalk'}):
+        for tags in (
+            {'highway': 'footway'},
+            {'highway': 'footway', 'footway': 'path'},
+            {'highway': 'residential', 'footway': 'sidewalk'},
+        ):
             self.assertEqual(process.highway_of(tags), tags['highway'])
 
 
 class HasPavementTest(unittest.TestCase):
     def test_pavement_on_either_or_both_sides(self):
-        for tags in ({'sidewalk': 'both'}, {'sidewalk': 'left'}, {'sidewalk': 'right'},
-                     {'sidewalk': 'yes'}, {'sidewalk': 'separate'}, {'sidewalk:both': 'yes'},
-                     {'sidewalk:left': 'yes', 'sidewalk:right': 'no'}, {'sidewalk:right': 'separate'}):
+        for tags in (
+            {'sidewalk': 'both'},
+            {'sidewalk': 'left'},
+            {'sidewalk': 'right'},
+            {'sidewalk': 'yes'},
+            {'sidewalk': 'separate'},
+            {'sidewalk:both': 'yes'},
+            {'sidewalk:left': 'yes', 'sidewalk:right': 'no'},
+            {'sidewalk:right': 'separate'},
+        ):
             self.assertTrue(process.has_pavement(tags), tags)
 
     def test_separately_mapped_pavement_is_a_pavement(self):
         self.assertTrue(process.has_pavement({'highway': 'footway', 'footway': 'sidewalk'}))
 
     def test_no_pavement_or_untagged(self):
-        for tags in ({}, {'sidewalk': 'no'}, {'sidewalk': 'none'},
-                     {'sidewalk:both': 'no'}, {'sidewalk:left': 'no', 'sidewalk:right': 'no'}):
+        for tags in (
+            {},
+            {'sidewalk': 'no'},
+            {'sidewalk': 'none'},
+            {'sidewalk:both': 'no'},
+            {'sidewalk:left': 'no', 'sidewalk:right': 'no'},
+        ):
             self.assertFalse(process.has_pavement(tags), tags)
 
 
@@ -616,9 +742,13 @@ def _chain_way(way_id, nodes, pavement, name='Test Hill'):
 
 class MergeConnectedWaysPavementTest(unittest.TestCase):
     def test_chain_has_pavement_only_if_every_way_does(self):
-        (merged,) = process.merge_connected_ways([
-            _chain_way(1, [0, 1], True), _chain_way(2, [1, 2], True), _chain_way(3, [2, 3], True),
-        ])
+        (merged,) = process.merge_connected_ways(
+            [
+                _chain_way(1, [0, 1], True),
+                _chain_way(2, [1, 2], True),
+                _chain_way(3, [2, 3], True),
+            ]
+        )
         self.assertTrue(merged['pavement'])
 
     def test_one_way_without_pavement_clears_the_chain(self):
@@ -628,9 +758,12 @@ class MergeConnectedWaysPavementTest(unittest.TestCase):
             self.assertFalse(merged['pavement'], missing)
 
     def test_unnamed_chain_combines_pavement(self):
-        (merged,) = process.merge_connected_ways([
-            _chain_way(1, [0, 1], True, name=''), _chain_way(2, [1, 2], False, name=''),
-        ])
+        (merged,) = process.merge_connected_ways(
+            [
+                _chain_way(1, [0, 1], True, name=''),
+                _chain_way(2, [1, 2], False, name=''),
+            ]
+        )
         self.assertFalse(merged['pavement'])
 
     def test_single_way_keeps_its_flag(self):
@@ -655,10 +788,13 @@ class JoiningIntegrationTest(unittest.TestCase):
 
     def test_short_paths_and_steps_form_one_qualifying_coastal_climb(self):
         ways, latitudes, longitudes = self.parse(
-            {1: (0, 0), 2: (0, .0009), 3: (0, .00117), 4: (0, .00207)},
-            [{'id': 101, 'nodes': [1, 2], 'tags': {'highway': 'path'}},
-             {'id': 100, 'nodes': [2, 3], 'tags': {'highway': 'steps'}},
-             {'id': 103, 'nodes': [3, 4], 'tags': {'highway': 'footway'}}])
+            {1: (0, 0), 2: (0, 0.0009), 3: (0, 0.00117), 4: (0, 0.00207)},
+            [
+                {'id': 101, 'nodes': [1, 2], 'tags': {'highway': 'path'}},
+                {'id': 100, 'nodes': [2, 3], 'tags': {'highway': 'steps'}},
+                {'id': 103, 'nodes': [3, 4], 'tags': {'highway': 'footway'}},
+            ],
+        )
         self.assertEqual(len(ways), 3)
         merged = process.merge_connected_ways(ways)
         self.assertEqual(len(merged), 1)
@@ -672,17 +808,21 @@ class JoiningIntegrationTest(unittest.TestCase):
             db = process.open_climbs_db(Path(temporary) / 'climbs.db')
             try:
                 process.write_climb_row(db, features, merged[0], latitudes, longitudes)
-                self.assertEqual(db.execute('SELECT way_id, highway, has_steps FROM climbs').fetchall(),
-                                 [('100', 'steps', 1)])
+                self.assertEqual(
+                    db.execute('SELECT way_id, highway, has_steps FROM climbs').fetchall(), [('100', 'steps', 1)]
+                )
             finally:
                 db.close()
 
     def test_short_named_pieces_form_one_qualifying_500m_climb(self):
         ways, latitudes, longitudes = self.parse(
-            {1: (0, 0), 2: (0, .00135), 3: (0, .00297), 4: (0, .0045)},
-            [{'id': 101, 'nodes': [1, 2], 'tags': {'highway': 'path', 'name': 'Oak'}},
-             {'id': 102, 'nodes': [2, 3], 'tags': {'highway': 'path', 'name': 'Maple'}},
-             {'id': 103, 'nodes': [3, 4], 'tags': {'highway': 'path'}}])
+            {1: (0, 0), 2: (0, 0.00135), 3: (0, 0.00297), 4: (0, 0.0045)},
+            [
+                {'id': 101, 'nodes': [1, 2], 'tags': {'highway': 'path', 'name': 'Oak'}},
+                {'id': 102, 'nodes': [2, 3], 'tags': {'highway': 'path', 'name': 'Maple'}},
+                {'id': 103, 'nodes': [3, 4], 'tags': {'highway': 'path'}},
+            ],
+        )
         elevations = [0, 12, 26.4, 40]
         for way in ways:
             features = process._way_features(way, latitudes, longitudes, elevations)
@@ -704,19 +844,22 @@ class JoiningIntegrationTest(unittest.TestCase):
                 process.write_climb_row(db, features, merged[0], latitudes, longitudes)
                 self.assertEqual(db.execute('SELECT way_id, avg_grad FROM climbs').fetchall(), [('101', 8.0)])
                 stored = json.loads(db.execute('SELECT geometry FROM way_geometry').fetchone()[0])
-                self.assertEqual(process._way_lines(stored), [[[0.0, 0.0], [.00135, 0.0], [.00297, 0.0], [.0045, 0.0]]])
+                self.assertEqual(
+                    process._way_lines(stored), [[[0.0, 0.0], [0.00135, 0.0], [0.00297, 0.0], [0.0045, 0.0]]]
+                )
             finally:
                 db.close()
 
     def test_same_source_retracing_cannot_manufacture_200m_climb(self):
-        ways = process.merge_connected_ways([
-            _source_way(1, [0, 1, 2, 1, 3], name='Oak'), _source_way(2, [3, 4], name='Birch')])
-        latitudes = [0, 0, 0, .00036, .00072]
-        longitudes = [0, .00036, .00072, .00036, .00036]
+        ways = process.merge_connected_ways(
+            [_source_way(1, [0, 1, 2, 1, 3], name='Oak'), _source_way(2, [3, 4], name='Birch')]
+        )
+        latitudes = [0, 0, 0, 0.00036, 0.00072]
+        longitudes = [0, 0.00036, 0.00072, 0.00036, 0.00036]
         elevations = [0, 4, 8, 8, 12]
         accepted = []
         for way in process.split_ways_at_direction_changes(ways, elevations):
-            edges = [(min(a, b), max(a, b)) for a, b in zip(way['nodes'], way['nodes'][1:]) if a != b]
+            edges = [(min(a, b), max(a, b)) for a, b in itertools.pairwise(way['nodes']) if a != b]
             self.assertEqual(len(edges), len(set(edges)))
             features = process._way_features(way, latitudes, longitudes, elevations)
             process._annotate_way_stats(features)
@@ -729,32 +872,45 @@ class JoiningIntegrationTest(unittest.TestCase):
     def test_excluded_connectors_are_not_bridged(self):
         for connector in ({'highway': 'steps', 'foot': 'no'}, {'highway': 'path', 'sac_scale': 'alpine_hiking'}):
             with self.subTest(connector=connector):
-                ways, _, _ = self.parse({i: (51, -2 + i * .001) for i in (1, 2, 3, 4)},
-                                       [{'id': 1, 'nodes': [1, 2], 'tags': {'highway': 'path', 'name': 'Hill'}},
-                                        {'id': 2, 'nodes': [2, 3], 'tags': connector},
-                                        {'id': 3, 'nodes': [3, 4], 'tags': {'highway': 'path', 'name': 'Hill'}}])
+                ways, _, _ = self.parse(
+                    {i: (51, -2 + i * 0.001) for i in (1, 2, 3, 4)},
+                    [
+                        {'id': 1, 'nodes': [1, 2], 'tags': {'highway': 'path', 'name': 'Hill'}},
+                        {'id': 2, 'nodes': [2, 3], 'tags': connector},
+                        {'id': 3, 'nodes': [3, 4], 'tags': {'highway': 'path', 'name': 'Hill'}},
+                    ],
+                )
                 merged = process.merge_connected_ways(ways)
                 self.assertEqual(len(merged), 2)
                 self.assertEqual([len(way['nodes']) for way in merged], [2, 2])
 
     def test_road_trail_boundary_stops_in_real_extraction(self):
-        ways, _, _ = self.parse({i: (51, -2 + i * .001) for i in (1, 2, 3)},
-                               [{'id': 1, 'nodes': [1, 2], 'tags': {'highway': 'path', 'name': 'Hill'}},
-                                {'id': 2, 'nodes': [2, 3], 'tags': {'highway': 'residential', 'name': 'Hill'}}])
+        ways, _, _ = self.parse(
+            {i: (51, -2 + i * 0.001) for i in (1, 2, 3)},
+            [
+                {'id': 1, 'nodes': [1, 2], 'tags': {'highway': 'path', 'name': 'Hill'}},
+                {'id': 2, 'nodes': [2, 3], 'tags': {'highway': 'residential', 'name': 'Hill'}},
+            ],
+        )
         self.assertEqual(len(process.merge_connected_ways(ways)), 2)
 
     def test_bbox_artificial_edge_is_removed_before_gradients(self):
-        ways, _, _ = self.parse({1: (0, 0), 2: (5, 5), 3: (0, .001), 4: (0, .002)},
-                               [{'id': 7, 'nodes': [1, 2, 3, 4], 'tags': {'highway': 'path'}}],
-                               bbox=(-1, -1, 1, 1))
+        ways, _, _ = self.parse(
+            {1: (0, 0), 2: (5, 5), 3: (0, 0.001), 4: (0, 0.002)},
+            [{'id': 7, 'nodes': [1, 2, 3, 4], 'tags': {'highway': 'path'}}],
+            bbox=(-1, -1, 1, 1),
+        )
         (merged,) = process.merge_connected_ways(ways)
         self.assertEqual(list(merged['nodes']), [1, 2])
         self.assertEqual(merged['source_parts'][0]['source_start'], 2)
 
     def test_direction_split_retains_shared_node_and_correct_child_pavement(self):
-        (merged,) = process.merge_connected_ways([
-            _source_way(1, [0, 1, 2], name='Oak', highway='footway', pavement=True),
-            _source_way(2, [2, 3, 4], name='Birch', pavement=False)])
+        (merged,) = process.merge_connected_ways(
+            [
+                _source_way(1, [0, 1, 2], name='Oak', highway='footway', pavement=True),
+                _source_way(2, [2, 3, 4], name='Birch', pavement=False),
+            ]
+        )
         self.assertFalse(merged['pavement'])
         children = process.split_ways_at_direction_changes([merged], [0, 10, 20, 10, 0])
         self.assertEqual([list(way['nodes']) for way in children], [[0, 1, 2], [2, 3, 4]])
@@ -762,7 +918,9 @@ class JoiningIntegrationTest(unittest.TestCase):
         self.assertEqual([way['name'] for way in children], ['Oak', 'Birch'])
         self.assertEqual([way['highway'] for way in children], ['footway', 'path'])
         self.assertEqual([[part['way_id'] for part in way['source_parts']] for way in children], [[1], [2]])
-        self.assertEqual([(way['source_parts'][0]['start'], way['source_parts'][0]['end']) for way in children], [(0, 2), (0, 2)])
+        self.assertEqual(
+            [(way['source_parts'][0]['start'], way['source_parts'][0]['end']) for way in children], [(0, 2), (0, 2)]
+        )
 
     def test_join_and_direction_ids_round_trip_db_and_way_tiles(self):
         first = _source_way(7, [0, 1, 2, 3])
@@ -771,7 +929,7 @@ class JoiningIntegrationTest(unittest.TestCase):
         merged = process.merge_connected_ways([second, first])
         children = process.split_ways_at_direction_changes(merged, [0, 40, 80, 40, 100, 140])
         self.assertEqual([way['id'] for way in children], ['7_j0_0', '7_j0_1', '7_j1'])
-        latitudes, longitudes, elevations = [0] * 6, [0, .003, .006, .009, .03, .033], [0, 40, 80, 40, 100, 140]
+        latitudes, longitudes, elevations = [0] * 6, [0, 0.003, 0.006, 0.009, 0.03, 0.033], [0, 40, 80, 40, 100, 140]
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary)
             db = process.open_climbs_db(path / 'climbs.db')
@@ -781,14 +939,19 @@ class JoiningIntegrationTest(unittest.TestCase):
                     process._annotate_way_stats(features)
                     process.write_climb_row(db, features, way, latitudes, longitudes)
                 db.commit()
-                self.assertEqual(db.execute('SELECT c.way_id FROM climbs c JOIN way_geometry g USING(way_id) ORDER BY c.way_id').fetchall(),
-                                 [('7_j0_0',), ('7_j0_1',), ('7_j1',)])
+                self.assertEqual(
+                    db.execute(
+                        'SELECT c.way_id FROM climbs c JOIN way_geometry g USING(way_id) ORDER BY c.way_id'
+                    ).fetchall(),
+                    [('7_j0_0',), ('7_j0_1',), ('7_j1',)],
+                )
             finally:
                 db.close()
             process.build_way_tiles_geojson(path / 'climbs.db', path / 'ways.geojson')
             collection = json.loads((path / 'ways.geojson').read_text())
-            self.assertEqual({feature['properties']['wayId'] for feature in collection['features']},
-                             {'7_j0_0', '7_j0_1', '7_j1'})
+            self.assertEqual(
+                {feature['properties']['wayId'] for feature in collection['features']}, {'7_j0_0', '7_j0_1', '7_j1'}
+            )
 
 
 STEP_LAT = 0.00045
@@ -809,8 +972,13 @@ class TrimWaysToClimbCoresTest(unittest.TestCase):
         fixture = json.loads((Path(__file__).parent / 'fixtures/grove-avenue.json').read_text())
         coordinates = np.array(fixture['coordinates'])
         elevations = np.array(fixture['elevations'], dtype=np.float32)
-        way = {'id': 'grove', 'name': 'Grove Avenue', 'highway': 'residential',
-               'pavement': True, 'nodes': list(range(len(elevations)))}
+        way = {
+            'id': 'grove',
+            'name': 'Grove Avenue',
+            'highway': 'residential',
+            'pavement': True,
+            'nodes': list(range(len(elevations))),
+        }
         with tempfile.TemporaryDirectory() as temporary, redirect_stdout(StringIO()):
             pieces = process.trim_ways_to_climb_cores([way], coordinates[:, 1], coordinates[:, 0], elevations)
             database = Path(temporary) / 'climbs.db'
@@ -843,11 +1011,13 @@ class TrimWaysToClimbCoresTest(unittest.TestCase):
         pieces, _ = self._trim([0.0] * 7 + _ramp(0.0, 8, 5.0) + [40.0] * 6)
         climbs = [p for p in pieces if p.get('climb', True)]
         self.assertEqual([(p['id'], list(p['nodes'])) for p in climbs], [('9', list(range(6, 15)))])
-        self.assertEqual(sorted(list(p['nodes']) for p in pieces if not p.get('climb', True)),
-                         [list(range(0, 7)), list(range(14, 21))])
+        self.assertEqual(
+            sorted(list(p['nodes']) for p in pieces if not p.get('climb', True)),
+            [list(range(7)), list(range(14, 21))],
+        )
 
     def test_steady_climb_is_unchanged(self):
-        pieces, way = self._trim([0.0] + _ramp(0.0, 8, 4.0))
+        pieces, way = self._trim([0.0, *_ramp(0.0, 8, 4.0)])
         self.assertEqual(pieces, [way])
 
     def test_descending_way_is_trimmed_the_same_way(self):
@@ -857,7 +1027,7 @@ class TrimWaysToClimbCoresTest(unittest.TestCase):
     def test_long_plateau_splits_into_two_climbs(self):
         pieces, _ = self._trim([0.0] + _ramp(0.0, 6, 5.0) + [30.0] * 24 + _ramp(30.0, 6, 5.0))
         climbs = [p for p in pieces if p.get('climb', True)]
-        self.assertEqual([list(p['nodes']) for p in climbs], [list(range(0, 7)), list(range(30, 37))])
+        self.assertEqual([list(p['nodes']) for p in climbs], [list(range(7)), list(range(30, 37))])
         self.assertEqual([p['id'] for p in climbs], ['9', '9_c1'])
 
     def test_core_below_climb_minimum_leaves_no_climb(self):
@@ -873,7 +1043,7 @@ class TrimWaysToClimbCoresTest(unittest.TestCase):
         self.assertTrue({2, 3, 4} <= set(climb['nodes']))
 
     def test_climb_of_exactly_the_minimum_length_is_kept(self):
-        pieces, way = self._trim([0.0] + _ramp(0.0, 8, 2.0), step_lat=25 / 111_194.93)
+        pieces, way = self._trim([0.0, *_ramp(0.0, 8, 2.0)], step_lat=25 / 111_194.93)
         self.assertEqual(pieces, [way])
 
     def test_way_with_missing_elevations_is_unchanged(self):
@@ -887,7 +1057,7 @@ class TrimWaysToClimbCoresTest(unittest.TestCase):
             pieces = process.trim_ways_to_climb_cores([way], lat, lon, elev)
             process.build_climbs_database(pieces, lat, lon, elev, db_path)
             with closing(sqlite3.connect(db_path)) as db:
-                (way_id, dist_m, avg_grad), = db.execute('SELECT way_id, dist_m, avg_grad FROM climbs').fetchall()
+                ((way_id, dist_m, avg_grad),) = db.execute('SELECT way_id, dist_m, avg_grad FROM climbs').fetchall()
         self.assertEqual(way_id, '9')
         self.assertAlmostEqual(dist_m, 400, delta=2)
         self.assertAlmostEqual(avg_grad, 10, delta=0.1)
@@ -917,4 +1087,3 @@ class TrimWaysToClimbCoresTest(unittest.TestCase):
         pieces, _ = self._trim([i * 1.0 for i in range(1601)], step_lat=25 / 111_194.93)
         self.assertLess(time.monotonic() - started, 2)
         self.assertEqual([p.get('climb', True) for p in pieces], [False])
-

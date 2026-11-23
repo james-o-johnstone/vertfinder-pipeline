@@ -1,5 +1,5 @@
-import logging
 import hashlib
+import logging
 import math
 import tempfile
 import time
@@ -9,7 +9,6 @@ from pathlib import Path
 import numpy as np
 import rasterio
 import requests
-
 
 COPERNICUS_BASE_URL = 'https://copernicus-dem-30m.s3.amazonaws.com'
 COPERNICUS_CACHE_DIR = Path('copernicus_tiles')
@@ -32,9 +31,16 @@ def _tile_path(cache_dir, lat, lon):
 def _validate_tile(path):
     with rasterio.open(path) as src:
         t = src.transform
-        if (src.driver != 'GTiff' or src.count != 1 or src.crs != rasterio.crs.CRS.from_epsg(4326)
-                or t.a <= 0 or t.e >= 0 or t.b != 0 or t.d != 0
-                or not np.isfinite(tuple(t)).all()):
+        if (
+            src.driver != 'GTiff'
+            or src.count != 1
+            or src.crs != rasterio.crs.CRS.from_epsg(4326)
+            or t.a <= 0
+            or t.e >= 0
+            or t.b != 0
+            or t.d != 0
+            or not np.isfinite(tuple(t)).all()
+        ):
             raise ValueError(f'Invalid Copernicus raster: {path}')
         for _, window in src.block_windows(1):
             src.read(1, window=window, masked=True)
@@ -70,10 +76,11 @@ def _download_tile(path):
         except (requests.RequestException, ValueError, rasterio.errors.RasterioError) as exc:
             if attempt == 2:
                 raise RuntimeError(f'Failed to acquire {COPERNICUS_VERSION} tile {path.name}: {exc}') from exc
-            time.sleep(0.25 * 2 ** attempt)
+            time.sleep(0.25 * 2**attempt)
         finally:
             if tmp is not None:
                 tmp.unlink(missing_ok=True)
+    raise AssertionError('unreachable')
 
 
 def download_copernicus_tiles(bounds, cache_dir=COPERNICUS_CACHE_DIR):
@@ -96,7 +103,8 @@ def download_copernicus_tiles(bounds, cache_dir=COPERNICUS_CACHE_DIR):
 
 class _TileStore:
     source_name = 'Copernicus'
-    def __init__(self, cache_dir, *, cache_bytes=128 * 1024 ** 2):
+
+    def __init__(self, cache_dir, *, cache_bytes=128 * 1024**2):
         if type(cache_bytes) is not int or cache_bytes < 0:
             raise ValueError('Terrain cache budget must be a nonnegative integer')
         self.cache_dir = Path(cache_dir)
@@ -156,13 +164,17 @@ class _TileStore:
     def resolve(self, latitudes, longitudes):
         groups = []
         unresolved = np.ones(len(latitudes), dtype=bool)
-        nominal, inverse = np.unique(np.column_stack((np.floor(latitudes), np.floor(longitudes))),
-                                     axis=0, return_inverse=True)
+        nominal, inverse = np.unique(
+            np.column_stack((np.floor(latitudes), np.floor(longitudes))), axis=0, return_inverse=True
+        )
         for group, (lat, lon) in enumerate(nominal.astype(int)):
             indices = np.flatnonzero(inverse == group)
-            candidates = [self.path_for(lat + dy, lon + dx)
-                          for dy in (0, -1, 1) for dx in (0, 1, -1)
-                          if -90 <= lat + dy < 90 and -180 <= lon + dx < 180]
+            candidates = [
+                self.path_for(lat + dy, lon + dx)
+                for dy in (0, -1, 1)
+                for dx in (0, 1, -1)
+                if -90 <= lat + dy < 90 and -180 <= lon + dx < 180
+            ]
             # Search cached real footprints first: provider pixel centres lie on degree seams.
             for download in (False, True):
                 for path in candidates:
@@ -174,8 +186,7 @@ class _TileStore:
                         continue
                     _, bounds, _, _ = metadata
                     ys, xs = latitudes[remaining], longitudes[remaining]
-                    covered = ((bounds.left <= xs) & (xs < bounds.right)
-                               & (bounds.bottom < ys) & (ys <= bounds.top))
+                    covered = (bounds.left <= xs) & (xs < bounds.right) & (bounds.bottom < ys) & (ys <= bounds.top)
                     chosen = remaining[covered]
                     if len(chosen):
                         groups.append((path, chosen))
@@ -193,8 +204,12 @@ class _TileStore:
         total = np.zeros(len(rows), dtype=np.float64)
         incomplete = np.zeros(len(rows), dtype=bool)
         band = self.band_for(path)
-        for dr, dc, weight in ((0, 0, (1 - fy) * (1 - fx)), (0, 1, (1 - fy) * fx),
-                               (1, 0, fy * (1 - fx)), (1, 1, fy * fx)):
+        for dr, dc, weight in (
+            (0, 0, (1 - fy) * (1 - fx)),
+            (0, 1, (1 - fy) * fx),
+            (1, 0, fy * (1 - fx)),
+            (1, 1, fy * fx),
+        ):
             rr, cc = r0 + dr, c0 + dc
             active = weight > 0
             inside = active & (rr >= 0) & (rr < height) & (cc >= 0) & (cc < width)
@@ -210,8 +225,12 @@ class _TileStore:
         r0, c0 = np.floor(rows).astype(int), np.floor(cols).astype(int)
         fy, fx = rows - r0, cols - c0
         missing = np.zeros(len(rows), dtype=bool)
-        for dr, dc, weight in ((0, 0, (1 - fy) * (1 - fx)), (0, 1, (1 - fy) * fx),
-                               (1, 0, fy * (1 - fx)), (1, 1, fy * fx)):
+        for dr, dc, weight in (
+            (0, 0, (1 - fy) * (1 - fx)),
+            (0, 1, (1 - fy) * fx),
+            (1, 0, fy * (1 - fx)),
+            (1, 1, fy * fx),
+        ):
             rr, cc = r0 + dr, c0 + dc
             edge = (weight > 0) & ((rr < 0) | (rr >= height) | (cc < 0) | (cc >= width))
             indices = np.flatnonzero(edge)
@@ -224,16 +243,16 @@ class _TileStore:
                 values, boundary, nr, nc = self.local_sample(neighbor, ys[selection], xs[selection])
                 if boundary.any():
                     band = self.band_for(neighbor)
-                    values[boundary] = band[np.floor(nr[boundary] + 0.5).astype(int),
-                                             np.floor(nc[boundary] + 0.5).astype(int)]
+                    values[boundary] = band[
+                        np.floor(nr[boundary] + 0.5).astype(int), np.floor(nc[boundary] + 0.5).astype(int)
+                    ]
                     self.fallbacks += int(boundary.sum())
                 target = indices[selection]
                 total[target] += values * weight[target]
         if missing.any():
             band = self.band_for(path)
             # Coordinates are already footprint-checked; rounding selects their containing pixel.
-            total[missing] = band[np.floor(rows[missing] + 0.5).astype(int),
-                                  np.floor(cols[missing] + 0.5).astype(int)]
+            total[missing] = band[np.floor(rows[missing] + 0.5).astype(int), np.floor(cols[missing] + 0.5).astype(int)]
             self.fallbacks += int(missing.sum())
         return total
 
@@ -241,15 +260,22 @@ class _TileStore:
 def _sample_copernicus(node_lat, node_lon, store):
     latitudes = np.asarray(node_lat, dtype=np.float64)
     longitudes = np.asarray(node_lon, dtype=np.float64)
-    if (latitudes.ndim != 1 or longitudes.shape != latitudes.shape
-            or not np.isfinite(latitudes).all() or not np.isfinite(longitudes).all()
-            or (np.abs(latitudes) > 90).any() or (np.abs(longitudes) > 180).any()):
+    if (
+        latitudes.ndim != 1
+        or longitudes.shape != latitudes.shape
+        or not np.isfinite(latitudes).all()
+        or not np.isfinite(longitudes).all()
+        or (np.abs(latitudes) > 90).any()
+        or (np.abs(longitudes) > 180).any()
+    ):
         raise ValueError('Elevation coordinates must be matching finite geographic arrays')
     groups, uncovered = store.resolve(latitudes, longitudes)
     if uncovered.any():
         first = np.flatnonzero(uncovered)[0]
-        raise ElevationCoverageError(f'{store.source_name} coverage unavailable for {int(uncovered.sum())} nodes; '
-                                     f'first at ({latitudes[first]}, {longitudes[first]})')
+        raise ElevationCoverageError(
+            f'{store.source_name} coverage unavailable for {int(uncovered.sum())} nodes; '
+            f'first at ({latitudes[first]}, {longitudes[first]})'
+        )
     heights = np.full(len(latitudes), np.nan, dtype=np.float32)
     for path, indices in groups:
         heights[indices] = store.sample(path, latitudes[indices], longitudes[indices])
@@ -257,15 +283,19 @@ def _sample_copernicus(node_lat, node_lon, store):
 
 
 class CopernicusSampler:
-    def __init__(self, cache_dir=COPERNICUS_CACHE_DIR, *, cache_bytes=128 * 1024 ** 2):
+    def __init__(self, cache_dir=COPERNICUS_CACHE_DIR, *, cache_bytes=128 * 1024**2):
         self.store = _TileStore(cache_dir, cache_bytes=cache_bytes)
 
     def sample(self, latitudes, longitudes):
         previous = self.store.fallbacks
-        with rasterio.Env(GDAL_CACHEMAX=64 * 1024 ** 2):
+        with rasterio.Env(GDAL_CACHEMAX=64 * 1024**2):
             heights = _sample_copernicus(latitudes, longitudes, self.store)
         if self.store.fallbacks != previous:
-            logger.warning('%s boundary nearest-sample fallback: %s samples', self.store.source_name, self.store.fallbacks - previous)
+            logger.warning(
+                '%s boundary nearest-sample fallback: %s samples',
+                self.store.source_name,
+                self.store.fallbacks - previous,
+            )
         self.store.metadata = dict(list(self.store.metadata.items())[-512:])
         self.store.unavailable = set(sorted(self.store.unavailable)[-512:])
         return heights
@@ -275,16 +305,19 @@ def lookup_copernicus_elevations(node_lat, node_lon, cache_dir=COPERNICUS_CACHE_
     print(f'[elev] Copernicus {COPERNICUS_VERSION}; bilinear sampling; cache: {cache_dir}')
     heights = CopernicusSampler(cache_dir).sample(node_lat, node_lon)
     valid = int(np.isfinite(heights).sum())
-    print(f'    {valid:,} / {len(heights):,} nodes have valid elevation '
-          f'({100 * valid / len(heights) if len(heights) else 0:.1f}%)')
+    print(
+        f'    {valid:,} / {len(heights):,} nodes have valid elevation '
+        f'({100 * valid / len(heights) if len(heights) else 0:.1f}%)'
+    )
     return heights
 
 
-def make_sampler(source, cache_dir, *, cache_bytes=128 * 1024 ** 2):
+def make_sampler(source, cache_dir, *, cache_bytes=128 * 1024**2):
     if source == 'copernicus':
         return CopernicusSampler(cache_dir, cache_bytes=cache_bytes)
     if source == 'viewfinder':
         from .viewfinder import ViewfinderSampler
+
         return ViewfinderSampler(cache_dir, cache_bytes=cache_bytes)
     raise ValueError(f'Unsupported tiled elevation source: {source}')
 

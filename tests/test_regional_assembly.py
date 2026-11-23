@@ -1,22 +1,20 @@
-import json
 import copy
 import fcntl
+import json
 import os
 import signal
 import sqlite3
 import subprocess
 import sys
-import time
 import tempfile
+import time
 import unittest
 from contextlib import closing, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from vertfinder_pipeline import process
-from vertfinder_pipeline import regional_assembly
-from vertfinder_pipeline import regional_build
+from vertfinder_pipeline import process, regional_assembly, regional_build
 from vertfinder_pipeline.regional_artifacts import hash_artifacts
 
 
@@ -32,18 +30,27 @@ class AssemblyFixture(unittest.TestCase):
         for identifier, latitude, longitude, title in specs:
             first = len(latitudes)
             latitudes.extend([latitude] * 3)
-            longitudes.extend([longitude, longitude + .005, longitude + .01])
+            longitudes.extend([longitude, longitude + 0.005, longitude + 0.01])
             elevations.extend([0, 50, 100])
-            ways.append({'id': identifier, 'nodes': [first, first + 1, first + 2],
-                         'name': title, 'highway': highway, 'pavement': False})
+            ways.append(
+                {
+                    'id': identifier,
+                    'nodes': [first, first + 1, first + 2],
+                    'name': title,
+                    'highway': highway,
+                    'pavement': False,
+                }
+            )
         with redirect_stdout(StringIO()):
             process.build_climbs_database(ways, latitudes, longitudes, elevations, path)
         return {'id': name, 'database': str(path)}
 
     def rows(self, path):
         with closing(sqlite3.connect(path)) as db:
-            return {table: db.execute(f'SELECT * FROM {table} ORDER BY 1').fetchall()
-                    for table in ('climbs', 'way_geometry', 'climbs_rtree')}
+            return {
+                table: db.execute(f'SELECT * FROM {table} ORDER BY 1').fetchall()
+                for table in ('climbs', 'way_geometry', 'climbs_rtree')
+            }
 
     def merge(self, inputs, suffix='out'):
         path = self.root / f'{suffix}.db'
@@ -77,8 +84,9 @@ class MergeTest(AssemblyFixture):
         b = self.database('b', [(10, 52, 13, 'B')])
         merged, _ = self.merge([a, b])
         with closing(sqlite3.connect(merged)) as db:
-            self.assertEqual(db.execute('SELECT way_id, has_steps FROM climbs ORDER BY way_id').fetchall(),
-                             [('10', 0), ('20', 1)])
+            self.assertEqual(
+                db.execute('SELECT way_id, has_steps FROM climbs ORDER BY way_id').fetchall(), [('10', 0), ('20', 1)]
+            )
 
     def test_exact_semantic_duplicates_are_retained_once_with_memberships(self):
         a = self.database('a', [(20, 51, -2, 'A')])
@@ -116,8 +124,10 @@ class MergeTest(AssemblyFixture):
         b = self.database('b', [(21, 51, -2, 'B')])
         with closing(sqlite3.connect(b['database'])) as db, db:
             segments = json.loads(db.execute('SELECT geometry FROM way_geometry').fetchone()[0])
-            segments = [{'coords': list(reversed(segment['coords'])), 'gradient': -segment['gradient']}
-                        for segment in reversed(segments)]
+            segments = [
+                {'coords': list(reversed(segment['coords'])), 'gradient': -segment['gradient']}
+                for segment in reversed(segments)
+            ]
             db.execute('UPDATE way_geometry SET geometry=?', (json.dumps(segments),))
         with self.assertRaisesRegex(ValueError, 'overlap'):
             self.merge([a, b])
@@ -152,10 +162,12 @@ class AssemblyLifecycleTest(AssemblyFixture):
         self.report('a', [(20, 51, -2, 'A')])
         original = regional_assembly._fingerprint
         calls = 0
+
         def changed(*args):
             nonlocal calls
             calls += 1
             return original(*args) if calls == 1 else '0' * 64
+
         with patch('vertfinder_pipeline.regional_assembly._fingerprint', side_effect=changed):
             with self.assertRaisesRegex(RuntimeError, 'changed during processing'):
                 self.run_assembly()
@@ -171,10 +183,12 @@ class AssemblyLifecycleTest(AssemblyFixture):
         attempt = self.root / 'thread-worker'
         attempt.mkdir()
         run = subprocess.run
+
         def inspected(command, *args, **kwargs):
             if '-Z10' in command:
                 self.assertEqual(kwargs['env']['TIPPECANOE_MAX_THREADS'], '1')
             return run(command, *args, **kwargs)
+
         with patch('subprocess.run', side_effect=inspected):
             report = regional_assembly.run_assembly_worker(config, attempt)
         self.assertEqual(report['tile_status'], 'completed')
@@ -193,17 +207,37 @@ class AssemblyLifecycleTest(AssemblyFixture):
         geojson = directory / 'gradients-ways.geojson'
         count = process.build_way_tiles_geojson(directory / 'climbs.db', geojson)
         if count:
-            subprocess.run(['tippecanoe', '-o', str(directory / 'gradients.pmtiles'), '-Z10', '-z16',
-                            '--layer=gradients', str(geojson)], check=True, capture_output=True,
-                           env={**os.environ, 'TIPPECANOE_MAX_THREADS': '2'})
-        report = {'status': 'completed', 'build_kind': 'regional', 'region': {'id': identifier},
-                  'pipeline_signature': regional_build.pipeline_signature(self.versions),
-                  'fingerprint': 'f' * 64, 'options': regional_build.BUILD_OPTIONS, 'versions': self.versions,
-                  'snapshot_status': 'unverified', 'coverage_status': 'not_declared',
-                  'hill_count': len(specs), 'tile_features': count,
-                  'tile_status': 'completed' if count else 'empty',
-                  'artifacts': hash_artifacts(directory, ['climbs.db', 'gradients-ways.geojson'] +
-                                             (['gradients.pmtiles'] if count else []))}
+            subprocess.run(
+                [
+                    'tippecanoe',
+                    '-o',
+                    str(directory / 'gradients.pmtiles'),
+                    '-Z10',
+                    '-z16',
+                    '--layer=gradients',
+                    str(geojson),
+                ],
+                check=True,
+                capture_output=True,
+                env={**os.environ, 'TIPPECANOE_MAX_THREADS': '2'},
+            )
+        report = {
+            'status': 'completed',
+            'build_kind': 'regional',
+            'region': {'id': identifier},
+            'pipeline_signature': regional_build.pipeline_signature(self.versions),
+            'fingerprint': 'f' * 64,
+            'options': regional_build.BUILD_OPTIONS,
+            'versions': self.versions,
+            'snapshot_status': 'unverified',
+            'coverage_status': 'not_declared',
+            'hill_count': len(specs),
+            'tile_features': count,
+            'tile_status': 'completed' if count else 'empty',
+            'artifacts': hash_artifacts(
+                directory, ['climbs.db', 'gradients-ways.geojson'] + (['gradients.pmtiles'] if count else [])
+            ),
+        }
         path = directory / 'report.json'
         regional_build.atomic_json(path, report)
         self.data['regions'].append({'id': identifier, 'report': str(path)})
@@ -242,8 +276,10 @@ class AssemblyLifecycleTest(AssemblyFixture):
     def test_new_module_change_rejects_incompatible_regional_report(self):
         self.report('a', [(20, 51, -2, 'A')])
         actual = regional_build.hash_file
+
         def changed(path):
             return '0' * 64 if Path(path).name == 'climb_cores.py' else actual(path)
+
         with patch.object(regional_build, 'hash_file', changed):
             with self.assertRaisesRegex(ValueError, 'Incompatible regional report'):
                 self.run_assembly()
@@ -256,7 +292,8 @@ class AssemblyLifecycleTest(AssemblyFixture):
         original_database = database.read_bytes()
         original_reusable = regional_build._reusable
         for mutation in ('report', 'database'):
-            def mutate_after_validation(*args):
+
+            def mutate_after_validation(*args, mutation=mutation):
                 reused = original_reusable(*args)
                 if mutation == 'report':
                     report = json.loads(source.read_text())
@@ -266,7 +303,10 @@ class AssemblyLifecycleTest(AssemblyFixture):
                     database.write_bytes(b'corrupt source artifact')
                 return reused
 
-            with self.subTest(mutation=mutation), patch('vertfinder_pipeline.regional_build._reusable', side_effect=mutate_after_validation):
+            with (
+                self.subTest(mutation=mutation),
+                patch('vertfinder_pipeline.regional_build._reusable', side_effect=mutate_after_validation),
+            ):
                 with self.assertRaises(ValueError):
                     self.run_assembly()
             source.write_bytes(original_report)
@@ -282,8 +322,12 @@ class AssemblyLifecycleTest(AssemblyFixture):
     def test_failed_or_incompatible_source_reports_never_publish(self):
         source = self.report('a', [(20, 51, -2, 'A')])
         original = json.loads(source.read_text())
-        for changes in [{'status': 'failed'}, {'pipeline_signature': '0' * 64}, {'build_kind': 'experiment'},
-                        {'options': {**original['options'], 'min_dist_m': 100}}]:
+        for changes in [
+            {'status': 'failed'},
+            {'pipeline_signature': '0' * 64},
+            {'build_kind': 'experiment'},
+            {'options': {**original['options'], 'min_dist_m': 100}},
+        ]:
             source.write_text(json.dumps({**original, **changes}))
             with self.assertRaises(ValueError):
                 self.run_assembly()
@@ -292,9 +336,14 @@ class AssemblyLifecycleTest(AssemblyFixture):
     def test_manifest_types_unknown_keys_and_output_aliases_rejected(self):
         self.report('a', [])
         original = copy.deepcopy(self.data)
-        for changes in [{'version': True}, {'unknown': 1}, {'min_free_disk_gib': True},
-                        {'output_root': '.'}, {'output_root': str(self.root / 'a')},
-                        {'output_root': str(regional_build.PACKAGE)}]:
+        for changes in [
+            {'version': True},
+            {'unknown': 1},
+            {'min_free_disk_gib': True},
+            {'output_root': '.'},
+            {'output_root': str(self.root / 'a')},
+            {'output_root': str(regional_build.PACKAGE)},
+        ]:
             self.data = {**original, **changes}
             with self.assertRaises(ValueError):
                 self.run_assembly()
@@ -314,11 +363,18 @@ class AssemblyLifecycleTest(AssemblyFixture):
 
     def test_nonobject_worker_diagnostics_preserve_supervisor_fields(self):
         self.report('a', [])
+
         def stopped(command, attempt, lock_fd, **options):
             (attempt / 'report.json').write_text('null')
-            options['observations'].update(exit_code=-9, peak_rss_bytes=12345,
-                sampled_peak_rss_bytes=12345, min_free_disk_bytes=1, stop_reason='disk_reserve')
+            options['observations'].update(
+                exit_code=-9,
+                peak_rss_bytes=12345,
+                sampled_peak_rss_bytes=12345,
+                min_free_disk_bytes=1,
+                stop_reason='disk_reserve',
+            )
             return -9, 12345
+
         with patch('vertfinder_pipeline.regional_build._run_child', side_effect=stopped):
             with self.assertRaises(RuntimeError):
                 self.run_assembly()
@@ -335,9 +391,11 @@ class AssemblyLifecycleTest(AssemblyFixture):
         binary = self.root / 'bin'
         binary.mkdir()
         tool = binary / 'tippecanoe'
-        tool.write_text(f'#!{sys.executable}\nimport sys\n'
-                        'if "--version" in sys.argv:\n print("fixture tool")\n sys.exit(0)\n'
-                        'sys.exit(7)\n')
+        tool.write_text(
+            f'#!{sys.executable}\nimport sys\n'
+            'if "--version" in sys.argv:\n print("fixture tool")\n sys.exit(0)\n'
+            'sys.exit(7)\n'
+        )
         tool.chmod(0o755)
         with patch.dict(os.environ, {'PATH': f'{binary}{os.pathsep}{os.environ["PATH"]}'}):
             with self.assertRaises(RuntimeError):
@@ -360,18 +418,19 @@ class AssemblyLifecycleTest(AssemblyFixture):
         directory.mkdir()
         marker = self.root / 'tile-started'
         tool = directory / 'tippecanoe'
-        tool.write_text(f'#!{sys.executable}\nimport sys,time\n'
-                        'if "--version" in sys.argv:\n print("fixture tool")\n sys.exit(0)\n'
-                        f'open({str(marker)!r},"w").write("started")\ntime.sleep(60)\n')
+        tool.write_text(
+            f'#!{sys.executable}\nimport sys,time\n'
+            'if "--version" in sys.argv:\n print("fixture tool")\n sys.exit(0)\n'
+            f'open({str(marker)!r},"w").write("started")\ntime.sleep(60)\n'
+        )
         tool.chmod(0o755)
         env = {**os.environ, 'PATH': f'{directory}{os.pathsep}{os.environ["PATH"]}'}
-        command = [*regional_build.cli_command('assemble-regions'),
-                   '--manifest', str(self.manifest)]
+        command = [*regional_build.cli_command('assemble-regions'), '--manifest', str(self.manifest)]
         child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
         try:
             deadline = time.monotonic() + 15
             while not marker.exists() and child.poll() is None and time.monotonic() < deadline:
-                time.sleep(.02)
+                time.sleep(0.02)
             self.assertTrue(marker.exists())
             child.send_signal(signal.SIGTERM)
             child.communicate(timeout=10)

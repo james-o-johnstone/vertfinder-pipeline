@@ -1,21 +1,26 @@
-from contextlib import closing
 import hashlib
 import importlib.metadata
 import json
-from pathlib import Path
 import re
 import sqlite3
 import sys
+from contextlib import closing
+from pathlib import Path
 
 import osmium
+
 from . import process
 from .osm_acquisition import osm_timestamp
 from .regional_build import _check_disk, hash_file
 
 
 def ownership_signature():
-    value = {'code': hash_file(Path(__file__)), 'eligibility': hash_file(Path(process.__file__)),
-             'python': sys.version, 'osmium': importlib.metadata.version('osmium')}
+    value = {
+        'code': hash_file(Path(__file__)),
+        'eligibility': hash_file(Path(process.__file__)),
+        'python': sys.version,
+        'osmium': importlib.metadata.version('osmium'),
+    }
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
@@ -45,7 +50,10 @@ def audit_ownership(groups, database, expected_timestamp, min_free_disk_gib=30):
         db.execute('PRAGMA journal_mode=OFF')
         db.execute('PRAGMA temp_store=FILE')
         db.execute('PRAGMA cache_size=-16384')
-        db.execute('CREATE TABLE owners(kind INTEGER,id INTEGER,group_number INTEGER,PRIMARY KEY(kind,id,group_number)) WITHOUT ROWID')
+        db.execute(
+            'CREATE TABLE owners(kind INTEGER,id INTEGER,group_number INTEGER,'
+            'PRIMARY KEY(kind,id,group_number)) WITHOUT ROWID'
+        )
         batch = []
         for number, path in enumerate(paths):
             print(f'ownership: scanning {groups[number]["id"]}', file=sys.stderr, flush=True)
@@ -76,19 +84,33 @@ def audit_ownership(groups, database, expected_timestamp, min_free_disk_gib=30):
             db.commit()
             _check_disk(config, database.parent)
         print('ownership: checking cross-group references', file=sys.stderr, flush=True)
-        conflict = db.execute('SELECT kind,id FROM owners GROUP BY kind,id HAVING count(*)>1 ORDER BY kind,id LIMIT 1').fetchone()
+        conflict = db.execute(
+            'SELECT kind,id FROM owners GROUP BY kind,id HAVING count(*)>1 ORDER BY kind,id LIMIT 1'
+        ).fetchone()
         if conflict:
             kind, identifier = conflict
-            owners = [groups[row[0]]['id'] for row in db.execute(
-                'SELECT group_number FROM owners WHERE kind=? AND id=? ORDER BY group_number', (kind, identifier))]
+            owners = [
+                groups[row[0]]['id']
+                for row in db.execute(
+                    'SELECT group_number FROM owners WHERE kind=? AND id=? ORDER BY group_number', (kind, identifier)
+                )
+            ]
             raise ValueError(f'Shared eligible {"way" if kind == 0 else "node"} {identifier}: {", ".join(owners)}')
         counts = {group['id']: {'eligible_ways': 0, 'referenced_nodes': 0} for group in groups}
-        for number, kind, count in db.execute('SELECT group_number,kind,count(*) FROM owners GROUP BY group_number,kind'):
+        for number, kind, count in db.execute(
+            'SELECT group_number,kind,count(*) FROM owners GROUP BY group_number,kind'
+        ):
             counts[groups[number]['id']]['eligible_ways' if kind == 0 else 'referenced_nodes'] = count
     if hashes != {str(path): hash_file(path) for path in paths}:
         raise ValueError('Source changed during ownership audit')
     if any(osm_timestamp(path) != expected_timestamp for path in paths) or ownership_signature() != signature:
         raise ValueError('Source timestamp or eligibility code changed during audit')
-    return {'status': 'completed', 'groups': counts, 'source_hashes': hashes,
-            'osm_timestamp': expected_timestamp, 'eligibility_signature': signature,
-            'database_sha256': hash_file(database), 'database_bytes': database.stat().st_size}
+    return {
+        'status': 'completed',
+        'groups': counts,
+        'source_hashes': hashes,
+        'osm_timestamp': expected_timestamp,
+        'eligibility_signature': signature,
+        'database_sha256': hash_file(database),
+        'database_bytes': database.stat().st_size,
+    }

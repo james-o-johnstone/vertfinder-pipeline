@@ -12,21 +12,26 @@ Elevation tiles are fetched on demand. Prefetch them for an area with
 `vertfinder-pipeline download-elevation --bbox W S E N`. Use `build-regions` for large areas.
 """
 
-import sys, math, json, sqlite3, array, tempfile
-from pathlib import Path
+import array
+import json
+import math
+import sqlite3
+import sys
+import tempfile
 from contextlib import closing
+from pathlib import Path
 
 import numpy as np
 from tqdm import tqdm
 
 from .elevation_sources import download_copernicus_tiles, lookup_copernicus_elevations
-from .way_chaining import chain_ways, slice_source_parts, source_properties
 from .gap_model import gap_dist
+from .way_chaining import chain_ways, slice_source_parts, source_properties
 
 try:
     import osmium
 except ImportError:
-    sys.exit("Missing dependency: pip install osmium")
+    sys.exit('Missing dependency: pip install osmium')
 
 
 # ── Config ─────────────────────────────────────────────────────────────────────
@@ -38,38 +43,60 @@ OUT_WAYS_GEOJSON = Path('gradients-ways.geojson')
 AVG_GRAD_BUCKET_M = 100
 
 OVERVIEW_MIN_DIST_M = 500
-OVERVIEW_MIN_GRAD   = 5.0
-DETAIL_MINZOOM      = 14
+OVERVIEW_MIN_GRAD = 5.0
+DETAIL_MINZOOM = 14
 
 HIGHWAY_TYPES = {
-    'primary', 'secondary', 'tertiary', 'unclassified', 'residential',
-    'living_street', 'service', 'road', 'path', 'track',
-    'cycleway', 'bridleway', 'footway', 'steps',
+    'primary',
+    'secondary',
+    'tertiary',
+    'unclassified',
+    'residential',
+    'living_street',
+    'service',
+    'road',
+    'path',
+    'track',
+    'cycleway',
+    'bridleway',
+    'footway',
+    'steps',
 }
 
 CLIMB_MIN_DIST_M = 200
-CLIMB_MIN_GRAD   = 5.0
+CLIMB_MIN_GRAD = 5.0
 STEPS_MIN_GAIN_M = 20
 CLIMB_CORE_MIN_GRAD = 3.0
 
-NO_ACCESS         = {'private', 'no', 'customers', 'emergency', 'delivery', 'military', 'agricultural', 'forestry', 'permit'}
-FOOT_ALLOWED      = {'yes', 'designated', 'permissive'}
-EXCLUDED_SERVICE  = {'parking_aisle', 'driveway', 'drive-through'}
-EXCLUDED_FOOTWAY  = {'crossing', 'traffic_island', 'link', 'access_aisle'}
-PAVEMENT_PRESENT  = {'both', 'left', 'right', 'yes', 'separate'}
-SIDEWALK_KEYS     = ('sidewalk', 'sidewalk:both', 'sidewalk:left', 'sidewalk:right')
+NO_ACCESS = {'private', 'no', 'customers', 'emergency', 'delivery', 'military', 'agricultural', 'forestry', 'permit'}
+FOOT_ALLOWED = {'yes', 'designated', 'permissive'}
+EXCLUDED_SERVICE = {'parking_aisle', 'driveway', 'drive-through'}
+EXCLUDED_FOOTWAY = {'crossing', 'traffic_island', 'link', 'access_aisle'}
+PAVEMENT_PRESENT = {'both', 'left', 'right', 'yes', 'separate'}
+SIDEWALK_KEYS = ('sidewalk', 'sidewalk:both', 'sidewalk:left', 'sidewalk:right')
 EXCLUDED_SAC_SCALES = {
-    'demanding_mountain_hiking', 'alpine_hiking',
-    'demanding_alpine_hiking', 'difficult_alpine_hiking',
+    'demanding_mountain_hiking',
+    'alpine_hiking',
+    'demanding_alpine_hiking',
+    'difficult_alpine_hiking',
 }
 SOURCE_TAG_KEYS = {
-    'highway', 'name', 'surface', 'access', 'foot', 'sac_scale',
-    'bridge', 'tunnel', 'layer', 'oneway',
+    'highway',
+    'name',
+    'surface',
+    'access',
+    'foot',
+    'sac_scale',
+    'bridge',
+    'tunnel',
+    'layer',
+    'oneway',
 }
 SOURCE_TAG_PREFIXES = ('access:', 'foot:', 'oneway:')
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
+
 
 def is_runnable_way(tags):
     if tags.get('sac_scale') in EXCLUDED_SAC_SCALES:
@@ -113,8 +140,7 @@ def _validate_output_paths(inputs, outputs):
     outputs = [Path(path) for path in outputs]
     for index, output in enumerate(outputs):
         for other in inputs + outputs[:index]:
-            if (output.resolve() == other.resolve()
-                    or output.exists() and other.exists() and output.samefile(other)):
+            if output.resolve() == other.resolve() or (output.exists() and other.exists() and output.samefile(other)):
                 raise ValueError(f'Output aliases an input or another output: {output}')
 
 
@@ -129,20 +155,27 @@ def haversine(lat1, lon1, lat2, lon2):
 
 def gradient_color(pct):
     a = abs(pct)
-    if a < 3:  return '#2d9c5a'
-    if a < 6:  return '#e0a800'
-    if a < 10: return '#e8590c'
-    if a < 15: return '#c1121f'
+    if a < 3:
+        return '#2d9c5a'
+    if a < 6:
+        return '#e0a800'
+    if a < 10:
+        return '#e8590c'
+    if a < 15:
+        return '#c1121f'
     return '#6a1b9a'
 
 
 # ── Elevation tiles ────────────────────────────────────────────────────────────
 
+
 def download_elevation(bounds, source=DEFAULT_ELEVATION_SOURCE, cache_dir=None):
     from .elevation_sources import default_cache
+
     cache_dir = cache_dir if cache_dir is not None else default_cache(source)
     if source == 'viewfinder':
         from .viewfinder import download_viewfinder_tiles
+
         return download_viewfinder_tiles(bounds, cache_dir)
     if source == 'copernicus':
         return download_copernicus_tiles(bounds, cache_dir)
@@ -152,6 +185,7 @@ def download_elevation(bounds, source=DEFAULT_ELEVATION_SOURCE, cache_dir=None):
 def lookup_elevations(node_lat, node_lon, source=None, cache_dir=None):
     source = source or DEFAULT_ELEVATION_SOURCE
     from .elevation_sources import default_cache, make_sampler
+
     cache_dir = cache_dir if cache_dir is not None else default_cache(source)
     if source == 'viewfinder':
         print(f'[elev] Viewfinder Panoramas 1 arcsecond; bilinear sampling; cache: {cache_dir}')
@@ -162,6 +196,7 @@ def lookup_elevations(node_lat, node_lon, source=None, cache_dir=None):
 
 
 # ── Parse OSM ways ─────────────────────────────────────────────────────────────
+
 
 class WayHandler(osmium.SimpleHandler):
     """Collects way metadata plus each way's raw (OSM node id, lat, lon) list.
@@ -174,10 +209,11 @@ class WayHandler(osmium.SimpleHandler):
     final data held is smaller either way. extract_ways() does the flatten-and-dedupe
     pass in one bulk sweep after parsing finishes, outside the osmium callback entirely.
     """
+
     def __init__(self, bbox=None):
         super().__init__()
-        self.ways  = []
-        self.bbox  = bbox   # (S, W, N, E) or None for whole file
+        self.ways = []
+        self.bbox = bbox  # (S, W, N, E) or None for whole file
         self._seen = 0
 
     def way(self, w):
@@ -209,21 +245,35 @@ class WayHandler(osmium.SimpleHandler):
             return
         if len(nodes) - 1 > run_start:
             ranges.append((run_start, len(nodes) - 1, run_source_start, last_ordinal))
-        source_tags = {key: value for key, value in dict(w.tags).items()
-                       if key in SOURCE_TAG_KEYS or key.startswith(SOURCE_TAG_PREFIXES)}
+        source_tags = {
+            key: value
+            for key, value in dict(w.tags).items()
+            if key in SOURCE_TAG_KEYS or key.startswith(SOURCE_TAG_PREFIXES)
+        }
         source_tags['highway'] = highway_of(w.tags)
         pavement = has_pavement(w.tags)
-        self.ways.append({
-            'id':      w.id,
-            'name':    w.tags.get('name', ''),
-            'highway': source_tags['highway'],
-            'nodes':   nodes,
-            'pavement': pavement,
-            'source_parts': [
-                {'way_id': w.id, 'start': start, 'end': end, 'source_start': source_start,
-                 'source_end': source_end, 'reversed': False, 'tags': source_tags, 'pavement': pavement}
-                for start, end, source_start, source_end in ranges],
-        })
+        self.ways.append(
+            {
+                'id': w.id,
+                'name': w.tags.get('name', ''),
+                'highway': source_tags['highway'],
+                'nodes': nodes,
+                'pavement': pavement,
+                'source_parts': [
+                    {
+                        'way_id': w.id,
+                        'start': start,
+                        'end': end,
+                        'source_start': source_start,
+                        'source_end': source_end,
+                        'reversed': False,
+                        'tags': source_tags,
+                        'pavement': pavement,
+                    }
+                    for start, end, source_start, source_end in ranges
+                ],
+            }
+        )
         self._seen += 1
         if self._seen % 100_000 == 0:
             print(f'    {self._seen:,} ways read…', end='\r', flush=True)
@@ -281,6 +331,7 @@ def extract_ways(osm_file, bbox=None):
 
 # ── Chain connected ways ───────────────────────────────────────────────────────
 
+
 def merge_connected_ways(ways):
     result = chain_ways(ways)
     print(f'    {len(result):,} ways after chaining ({len(ways):,} input ways)')
@@ -288,6 +339,7 @@ def merge_connected_ways(ways):
 
 
 # ── Split ways at elevation direction changes ──────────────────────────────────
+
 
 def split_ways_at_direction_changes(ways, node_elev, min_prominence_m=5.0, *, quiet=False):
     """Split ways at local elevation extrema with sufficient prominence.
@@ -311,50 +363,50 @@ def split_ways_at_direction_changes(ways, node_elev, min_prominence_m=5.0, *, qu
             return []
 
         split_idxs = []
-        last_ext_vi   = 0
+        last_ext_vi = 0
         last_ext_elev = valid[0][1]
-        direction     = 0  # 0=unknown, 1=ascending, -1=descending
+        direction = 0  # 0=unknown, 1=ascending, -1=descending
 
         for vi in range(1, len(valid)):
             curr_elev = valid[vi][1]
 
             if direction == 0:
                 if curr_elev - last_ext_elev >= min_prominence_m:
-                    direction     = 1
-                    last_ext_vi   = vi
+                    direction = 1
+                    last_ext_vi = vi
                     last_ext_elev = curr_elev
                 elif last_ext_elev - curr_elev >= min_prominence_m:
-                    direction     = -1
-                    last_ext_vi   = vi
+                    direction = -1
+                    last_ext_vi = vi
                     last_ext_elev = curr_elev
 
             elif direction == 1:  # ascending — track the peak
                 if curr_elev >= last_ext_elev:
-                    last_ext_vi   = vi
+                    last_ext_vi = vi
                     last_ext_elev = curr_elev
                 elif last_ext_elev - curr_elev >= min_prominence_m:
                     split_idxs.append(valid[last_ext_vi][0])
-                    direction     = -1
-                    last_ext_vi   = vi
+                    direction = -1
+                    last_ext_vi = vi
                     last_ext_elev = curr_elev
 
             else:  # descending — track the valley
                 if curr_elev <= last_ext_elev:
-                    last_ext_vi   = vi
+                    last_ext_vi = vi
                     last_ext_elev = curr_elev
                 elif curr_elev - last_ext_elev >= min_prominence_m:
                     split_idxs.append(valid[last_ext_vi][0])
-                    direction     = 1
-                    last_ext_vi   = vi
+                    direction = 1
+                    last_ext_vi = vi
                     last_ext_elev = curr_elev
 
         return split_idxs
 
-    result      = []
+    result = []
     split_count = 0
 
     for w in ways:
-        nodes      = w['nodes']
+        nodes = w['nodes']
         split_idxs = find_split_node_indices(nodes)
 
         if not split_idxs:
@@ -362,9 +414,9 @@ def split_ways_at_direction_changes(ways, node_elev, min_prominence_m=5.0, *, qu
             continue
 
         # The extremum node is shared: end of one sub-way, start of the next.
-        boundaries = [0] + split_idxs + [len(nodes) - 1]
-        sub_ways   = [
-            _sub_way(w, f"{w['id']}_{i}", boundaries[i], boundaries[i + 1])
+        boundaries = [0, *split_idxs, len(nodes) - 1]
+        sub_ways = [
+            _sub_way(w, f'{w["id"]}_{i}', boundaries[i], boundaries[i + 1])
             for i in range(len(boundaries) - 1)
             if boundaries[i + 1] > boundaries[i]
         ]
@@ -382,10 +434,10 @@ def split_ways_at_direction_changes(ways, node_elev, min_prominence_m=5.0, *, qu
 
 def _sub_way(w, way_id, start, end):
     child = {
-        'id':      way_id,
-        'name':    w['name'],
+        'id': way_id,
+        'name': w['name'],
         'highway': w['highway'],
-        'nodes':   w['nodes'][start:end + 1],
+        'nodes': w['nodes'][start : end + 1],
         'pavement': w['pavement'],
     }
     if 'source_parts' in w:
@@ -396,6 +448,7 @@ def _sub_way(w, way_id, start, end):
 
 
 # ── Trim ways to their steep cores ─────────────────────────────────────────────
+
 
 def _way_segments(w, node_lat, node_lon, node_elev):
     """Storage's segments of a way as (end node index, gradient × distance, distance)."""
@@ -410,24 +463,26 @@ def _way_segments(w, node_lat, node_lon, node_elev):
 
 def trim_ways_to_climb_cores(ways, node_lat, node_lon, node_elev, min_grad=CLIMB_CORE_MIN_GRAD, *, quiet=False):
     from .climb_cores import trim_ways
+
     return trim_ways(ways, node_lat, node_lon, node_elev, min_grad, quiet=quiet)
 
 
 # ── Segment features ───────────────────────────────────────────────────────────
 
+
 def _make_feature(coords, grad, w):
     return {
         'type': 'Feature',
-        'geometry': { 'type': 'LineString', 'coordinates': coords },
+        'geometry': {'type': 'LineString', 'coordinates': coords},
         'properties': {
-            'gradient':    grad,
-            'highway':     w['highway'],
-            'name':        w['name'],
-            'wayId':       w['id'],
+            'gradient': grad,
+            'highway': w['highway'],
+            'name': w['name'],
+            'wayId': w['id'],
             # Placeholders — filled in by _annotate_way_stats after all segments built
-            'wayDist':     0.0,
-            'wayAvgGrad':  0.0,
-            'wayGapDist':  0.0,
+            'wayDist': 0.0,
+            'wayAvgGrad': 0.0,
+            'wayGapDist': 0.0,
         },
     }
 
@@ -446,7 +501,7 @@ def _bucketed_avg_grad(grad_dists, window=AVG_GRAD_BUCKET_M):
     acc = bucket_grad_dist = bucket_dist = 0.0
     for i, (grad, dist) in enumerate(ordered):
         bucket_grad_dist += grad * dist
-        bucket_dist      += dist
+        bucket_dist += dist
         if bucket_dist >= window or i == len(ordered) - 1:
             acc += abs(bucket_grad_dist)
             bucket_grad_dist = bucket_dist = 0.0
@@ -470,6 +525,7 @@ def _annotate_way_stats(features):
 
 # ── Climbs database ────────────────────────────────────────────────────────────
 
+
 def _way_midpoint(nodes, node_lat, node_lon):
     """Cumulative-distance midpoint of a way's node list."""
     coords = [(node_lat[i], node_lon[i]) for i in nodes]
@@ -492,7 +548,7 @@ def open_climbs_db(path=OUT_CLIMBS_DB):
     if path.exists():
         path.unlink()
     db = sqlite3.connect(path)
-    db.execute('''
+    db.execute("""
         CREATE TABLE climbs (
             way_id   TEXT PRIMARY KEY,
             name     TEXT,
@@ -505,15 +561,15 @@ def open_climbs_db(path=OUT_CLIMBS_DB):
             gap_dist_m REAL NOT NULL,
             has_steps INTEGER NOT NULL
         )
-    ''')
+    """)
     db.execute('CREATE INDEX idx_climbs_filter ON climbs(dist_m, avg_grad)')
     db.execute('CREATE VIRTUAL TABLE climbs_rtree USING rtree(id, min_lat, max_lat, min_lon, max_lon)')
-    db.execute('''
+    db.execute("""
         CREATE TABLE way_geometry (
             way_id   TEXT PRIMARY KEY,
             geometry TEXT NOT NULL
         )
-    ''')
+    """)
     return db
 
 
@@ -524,21 +580,31 @@ def write_climb_row(db, features, w, node_lat, node_lon):
     cur = db.execute(
         'INSERT INTO climbs (way_id, name, highway, dist_m, avg_grad, pavement, lat, lon, gap_dist_m, has_steps)'
         ' VALUES (?,?,?,?,?,?,?,?,?,?)',
-        (p['wayId'], p['name'], p['highway'], p['wayDist'], p['wayAvgGrad'], int(w['pavement']), float(lat), float(lon),
-         p['wayGapDist'], int(has_steps(w)))
+        (
+            p['wayId'],
+            p['name'],
+            p['highway'],
+            p['wayDist'],
+            p['wayAvgGrad'],
+            int(w['pavement']),
+            float(lat),
+            float(lon),
+            p['wayGapDist'],
+            int(has_steps(w)),
+        ),
     )
     db.execute(
         'INSERT INTO climbs_rtree (id, min_lat, max_lat, min_lon, max_lon) VALUES (?,?,?,?,?)',
-        (cur.lastrowid, float(lat), float(lat), float(lon), float(lon))
+        (cur.lastrowid, float(lat), float(lat), float(lon), float(lon)),
     )
-    geometry = json.dumps([
-        {'coords': f['geometry']['coordinates'], 'gradient': f['properties']['gradient']}
-        for f in features
-    ])
+    geometry = json.dumps(
+        [{'coords': f['geometry']['coordinates'], 'gradient': f['properties']['gradient']} for f in features]
+    )
     db.execute('INSERT INTO way_geometry (way_id, geometry) VALUES (?, ?)', (p['wayId'], geometry))
 
 
 # ── Way tiles (one feature per way, from climbs.db) ─────────────────────────────
+
 
 def _way_lines(segments):
     lines = []
@@ -557,14 +623,14 @@ def _tile_way_id(way_id):
 
 def way_tile_features(way_id, highway, dist_m, avg_grad, pavement, steps, segments, gap_dist_m):
     properties = {
-        'wayId':      _tile_way_id(way_id),
-        'highway':    highway,
-        'wayDist':    dist_m,
+        'wayId': _tile_way_id(way_id),
+        'highway': highway,
+        'wayDist': dist_m,
         'wayAvgGrad': avg_grad,
         'wayGapDist': gap_dist_m,
-        'colorAvg':   gradient_color(avg_grad),
-        'pavement':   bool(pavement),
-        'steps':      bool(steps),
+        'colorAvg': gradient_color(avg_grad),
+        'pavement': bool(pavement),
+        'steps': bool(steps),
     }
     in_overview = dist_m >= OVERVIEW_MIN_DIST_M and avg_grad >= OVERVIEW_MIN_GRAD
     features = []
@@ -583,16 +649,19 @@ def way_tile_features(way_id, highway, dist_m, avg_grad, pavement, steps, segmen
 def build_way_tiles_geojson(db_path=OUT_CLIMBS_DB, out_path=OUT_WAYS_GEOJSON):
     _validate_output_paths([db_path], [out_path])
     db = sqlite3.connect(db_path)
-    rows = db.execute('''
+    rows = db.execute("""
         SELECT c.way_id, c.highway, c.dist_m, c.avg_grad, c.pavement, c.has_steps, c.gap_dist_m, g.geometry
         FROM climbs c JOIN way_geometry g ON g.way_id = c.way_id
-    ''')
+    """)
     written = 0
-    with open(out_path, 'w') as out:
+    with Path(out_path).open('w') as out:
         out.write('{"type":"FeatureCollection","features":[')
-        for way_id, highway, dist_m, avg_grad, pavement, steps, gap_dist_m, geometry in tqdm(rows, unit='way', desc='  Ways'):
-            for feature in way_tile_features(way_id, highway, dist_m, avg_grad, pavement, steps, json.loads(geometry),
-                                             gap_dist_m):
+        for way_id, highway, dist_m, avg_grad, pavement, steps, gap_dist_m, geometry in tqdm(
+            rows, unit='way', desc='  Ways'
+        ):
+            for feature in way_tile_features(
+                way_id, highway, dist_m, avg_grad, pavement, steps, json.loads(geometry), gap_dist_m
+            ):
                 if written:
                     out.write(',')
                 out.write(json.dumps(feature, separators=(',', ':')))
@@ -606,7 +675,7 @@ def _way_features(w, node_lat, node_lon, node_elev):
     """Segment features for a way, one per node pair; pairs without a gradient extend their neighbour."""
     nodes = w['nodes']
     coords_ll = [(node_lat[i], node_lon[i]) for i in nodes]
-    elevs     = [float(node_elev[i]) for i in nodes]
+    elevs = [float(node_elev[i]) for i in nodes]
     features = []
     pending = []
 
@@ -658,6 +727,7 @@ def build_climbs_database(ways, node_lat, node_lon, node_elev, db_path):
 
 # ── Commands ───────────────────────────────────────────────────────────────────
 
+
 def print_next_steps(ways_path):
     print('\n' + '─' * 60)
     print('Next steps (install tippecanoe: brew install tippecanoe):')
@@ -676,10 +746,18 @@ def _check_output(output, inputs, elevation_cache):
         raise ValueError(f'Output is inside elevation cache: {output}')
 
 
-def run_process(osm_file, output_dir, *, elevation_source=DEFAULT_ELEVATION_SOURCE, elevation_cache=None,
-                bbox=None, min_prominence=5.0):
+def run_process(
+    osm_file,
+    output_dir,
+    *,
+    elevation_source=DEFAULT_ELEVATION_SOURCE,
+    elevation_cache=None,
+    bbox=None,
+    min_prominence=5.0,
+):
     from .dataset_metadata import write_metadata
     from .elevation_sources import default_cache
+
     elevation_cache = elevation_cache or default_cache(elevation_source)
     db_path = output_dir / OUT_CLIMBS_DB
     _check_output(db_path, [osm_file], elevation_cache)
@@ -691,10 +769,10 @@ def run_process(osm_file, output_dir, *, elevation_source=DEFAULT_ELEVATION_SOUR
         west, south, east, north = bbox
         bbox = (south, west, north, east)
     ways, node_lat, node_lon = extract_ways(osm_file, bbox=bbox)
-    ways      = merge_connected_ways(ways)
+    ways = merge_connected_ways(ways)
     node_elev = lookup_elevations(node_lat, node_lon, source=elevation_source, cache_dir=elevation_cache)
-    ways      = split_ways_at_direction_changes(ways, node_elev, min_prominence_m=min_prominence)
-    ways      = trim_ways_to_climb_cores(ways, node_lat, node_lon, node_elev)
+    ways = split_ways_at_direction_changes(ways, node_elev, min_prominence_m=min_prominence)
+    ways = trim_ways_to_climb_cores(ways, node_lat, node_lon, node_elev)
     result = build_climbs_database(ways, node_lat, node_lon, node_elev, db_path)
     write_metadata(db_path, [elevation_source])
     print_next_steps(output_dir / OUT_WAYS_GEOJSON)

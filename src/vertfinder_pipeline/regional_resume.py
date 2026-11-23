@@ -1,22 +1,30 @@
-from contextlib import closing
 import ctypes
 import errno
 import hashlib
 import inspect
 import os
-from pathlib import Path
 import shutil
 import sqlite3
 import sys
 import time
+from contextlib import closing
+from pathlib import Path
 
 from . import elevation_sources as elevation
 from . import regional_build as rb
 
-
 GRAPH_SOURCES = ('process.py', 'way_chaining.py', 'disk_graph.py', 'disk_chaining.py')
-GRAPH_OPTIONS = ('min_dist_m', 'min_avg_grad', 'min_prominence_m', 'elevation_source',
-                 'distribution', 'sampling', 'graph_backend', 'graph_batch_size', 'sqlite_cache_kib')
+GRAPH_OPTIONS = (
+    'min_dist_m',
+    'min_avg_grad',
+    'min_prominence_m',
+    'elevation_source',
+    'distribution',
+    'sampling',
+    'graph_backend',
+    'graph_batch_size',
+    'sqlite_cache_kib',
+)
 
 
 def graph_source_hashes():
@@ -25,13 +33,29 @@ def graph_source_hashes():
 
 def sampling_signature():
     from . import viewfinder
-    functions = {'_tile_path': elevation._tile_path, '_sample_copernicus': elevation._sample_copernicus,
-                 'band_for': elevation._TileStore.band_for, 'sampler_sample': elevation.CopernicusSampler.sample,
-                 **{name: getattr(elevation._TileStore, name) for name in ('metadata_for', 'resolve', 'local_sample', 'sample', 'path_for', 'download', 'validate')},
-                 **{f'viewfinder_{name}': getattr(viewfinder.ViewfinderStore, name) for name in ('path_for', 'download', 'validate')}}
-    return {'implementation': rb.hash_file(elevation.__file__),
-            'viewfinder_implementation': rb.hash_file(viewfinder.__file__),
-            **{name: hashlib.sha256(inspect.getsource(function).encode()).hexdigest() for name, function in functions.items()}}
+
+    functions = {
+        '_tile_path': elevation._tile_path,
+        '_sample_copernicus': elevation._sample_copernicus,
+        'band_for': elevation._TileStore.band_for,
+        'sampler_sample': elevation.CopernicusSampler.sample,
+        **{
+            name: getattr(elevation._TileStore, name)
+            for name in ('metadata_for', 'resolve', 'local_sample', 'sample', 'path_for', 'download', 'validate')
+        },
+        **{
+            f'viewfinder_{name}': getattr(viewfinder.ViewfinderStore, name)
+            for name in ('path_for', 'download', 'validate')
+        },
+    }
+    return {
+        'implementation': rb.hash_file(elevation.__file__),
+        'viewfinder_implementation': rb.hash_file(viewfinder.__file__),
+        **{
+            name: hashlib.sha256(inspect.getsource(function).encode()).hexdigest()
+            for name, function in functions.items()
+        },
+    }
 
 
 def _sampling_provenance(report):
@@ -56,7 +80,9 @@ def _compatible_report(report, region, expected_options=None):
     if any(options.get(name) != expected_options[name] for name in GRAPH_OPTIONS):
         raise ValueError('Checkpoint graph options are incompatible')
     versions = rb.tool_versions()
-    if any(report.get('versions', {}).get(name) != versions[name] for name in ('python', 'osmium', 'numpy', 'rasterio')):
+    if any(
+        report.get('versions', {}).get(name) != versions[name] for name in ('python', 'osmium', 'numpy', 'rasterio')
+    ):
         raise ValueError('Checkpoint numerical dependency versions changed')
     for field in ('input_ways', 'unique_nodes', 'joined_ways'):
         if type(report.get(field)) is not int or report[field] < 0:
@@ -86,12 +112,21 @@ def capture_checkpoint(attempt, output, source_hashes=None):
     nodes, heights, chains = _graph_counts(graph)
     if nodes != report['unique_nodes'] or chains != report['joined_ways']:
         raise ValueError('Checkpoint graph counts disagree with completed stages')
-    record = {'version': 1, 'status': 'ready', 'attempt': str(attempt), 'created_at': time.time(),
-              'source_hashes': hashes, 'sampling_signature': math_signature,
-              'unique_nodes': nodes, 'valid_elevation_nodes': heights, 'joined_ways': chains,
-              'graph_sha256': rb.hash_file(graph), 'graph_bytes': graph.stat().st_size,
-              'report_sha256': rb.hash_file(attempt / 'report.json'),
-              'request_sha256': rb.hash_file(attempt / 'worker-input.json')}
+    record = {
+        'version': 1,
+        'status': 'ready',
+        'attempt': str(attempt),
+        'created_at': time.time(),
+        'source_hashes': hashes,
+        'sampling_signature': math_signature,
+        'unique_nodes': nodes,
+        'valid_elevation_nodes': heights,
+        'joined_ways': chains,
+        'graph_sha256': rb.hash_file(graph),
+        'graph_bytes': graph.stat().st_size,
+        'report_sha256': rb.hash_file(attempt / 'report.json'),
+        'request_sha256': rb.hash_file(attempt / 'worker-input.json'),
+    }
     rb.atomic_json(output, record)
     return record
 
@@ -99,8 +134,20 @@ def capture_checkpoint(attempt, output, source_hashes=None):
 def validate_checkpoint(path, region, *, options=None):
     path = Path(path).resolve()
     record = rb.read_json(path)
-    required = {'version', 'status', 'attempt', 'source_hashes', 'sampling_signature', 'unique_nodes',
-                'valid_elevation_nodes', 'joined_ways', 'graph_sha256', 'graph_bytes', 'report_sha256', 'request_sha256'}
+    required = {
+        'version',
+        'status',
+        'attempt',
+        'source_hashes',
+        'sampling_signature',
+        'unique_nodes',
+        'valid_elevation_nodes',
+        'joined_ways',
+        'graph_sha256',
+        'graph_bytes',
+        'report_sha256',
+        'request_sha256',
+    }
     if not isinstance(record, dict) or not required <= record.keys():
         raise ValueError('Invalid resume checkpoint descriptor')
     if type(record['version']) is not int or record['version'] != 1 or record['status'] != 'ready':
@@ -113,7 +160,8 @@ def validate_checkpoint(path, region, *, options=None):
         if rb.hash_file(attempt / name) != record[field]:
             raise ValueError(f'Checkpoint {name} digest changed')
     if not isinstance(record['source_hashes'], dict) or any(
-            record['source_hashes'].get(name) != value for name, value in graph_source_hashes().items()):
+        record['source_hashes'].get(name) != value for name, value in graph_source_hashes().items()
+    ):
         raise ValueError('Checkpoint extraction/join source hashes changed')
     if record['sampling_signature'] != sampling_signature():
         raise ValueError('Checkpoint elevation math changed')
@@ -139,7 +187,7 @@ def _copy_graph(source, destination, min_free_disk_gib):
         error = ctypes.get_errno()
         if error not in (errno.ENOTSUP, errno.EXDEV, errno.ENOSYS, errno.EINVAL):
             raise OSError(error, os.strerror(error), str(destination))
-    if shutil.disk_usage(destination.parent).free - source.stat().st_size < min_free_disk_gib * 1024 ** 3:
+    if shutil.disk_usage(destination.parent).free - source.stat().st_size < min_free_disk_gib * 1024**3:
         raise RuntimeError('Insufficient free disk for an independent graph copy')
     shutil.copyfile(source, destination)
     return 'copy'
@@ -160,9 +208,13 @@ def restore_checkpoint(path, region, destination, *, min_free_disk_gib=30, optio
     if (nodes, heights, chains) != (record['unique_nodes'], record['valid_elevation_nodes'], record['joined_ways']):
         raise ValueError('Restored graph counts changed')
     completed = {**report.get('resumed_timings_seconds', {}), **report.get('timings_seconds', {})}
-    return {'resumed_from': str(Path(path).resolve()), 'resume_graph_sha256': record['graph_sha256'],
-            'resume_source_attempt': record['attempt'], 'resume_copy_method': method,
-            'reused_elevation_nodes_at_checkpoint': heights,
-            'resumed_timings_seconds': {stage: completed[stage] for stage in ('extract', 'join')},
-            **{field: report[field] for field in ('input_ways', 'unique_nodes', 'joined_ways')},
-            **{field: report[field] for field in ('max_chain_nodes', 'max_endpoint_ports') if field in report}}
+    return {
+        'resumed_from': str(Path(path).resolve()),
+        'resume_graph_sha256': record['graph_sha256'],
+        'resume_source_attempt': record['attempt'],
+        'resume_copy_method': method,
+        'reused_elevation_nodes_at_checkpoint': heights,
+        'resumed_timings_seconds': {stage: completed[stage] for stage in ('extract', 'join')},
+        **{field: report[field] for field in ('input_ways', 'unique_nodes', 'joined_ways')},
+        **{field: report[field] for field in ('max_chain_nodes', 'max_endpoint_ports') if field in report},
+    }

@@ -1,10 +1,10 @@
 import array
-from contextlib import AbstractContextManager
 import json
-from pathlib import Path
 import shutil
 import sqlite3
 import time
+from contextlib import AbstractContextManager
+from pathlib import Path
 
 import osmium
 
@@ -33,7 +33,7 @@ class GraphStore(AbstractContextManager):
         self.db.execute('PRAGMA temp_store=FILE')
         self.db.execute('PRAGMA mmap_size=0')
         self.db.execute('PRAGMA journal_mode=DELETE')
-        self.db.executescript('''
+        self.db.executescript("""
             CREATE TABLE IF NOT EXISTS raw_ways (
                 id INTEGER PRIMARY KEY, tags TEXT NOT NULL, pavement INTEGER NOT NULL, nodes BLOB NOT NULL
             );
@@ -41,7 +41,7 @@ class GraphStore(AbstractContextManager):
                 id INTEGER PRIMARY KEY, latitude REAL CHECK(latitude BETWEEN -90 AND 90),
                 longitude REAL CHECK(longitude BETWEEN -180 AND 180), elevation REAL
             );
-        ''')
+        """)
         self.operations = 0
         self.last_progress = time.monotonic()
 
@@ -59,16 +59,21 @@ class GraphStore(AbstractContextManager):
             self.last_progress = time.monotonic()
 
     def check_disk(self):
-        if shutil.disk_usage(self.path.parent).free < self.min_free_disk_gib * 1024 ** 3:
+        if shutil.disk_usage(self.path.parent).free < self.min_free_disk_gib * 1024**3:
             raise RuntimeError('Insufficient free disk for graph spool')
 
     def coordinates(self, refs):
         result = {}
         for start in range(0, len(refs), 500):
-            batch = refs[start:start + 500]
+            batch = refs[start : start + 500]
             marks = ','.join('?' for _ in batch)
-            result.update((n, (lat, lon, elevation)) for n, lat, lon, elevation in self.db.execute(
-                f'SELECT id,latitude,longitude,elevation FROM nodes WHERE id IN ({marks}) AND latitude IS NOT NULL', batch))
+            result.update(
+                (n, (lat, lon, elevation))
+                for n, lat, lon, elevation in self.db.execute(
+                    f'SELECT id,latitude,longitude,elevation FROM nodes WHERE id IN ({marks}) AND latitude IS NOT NULL',
+                    batch,
+                )
+            )
         return result
 
     def iter_source_ways(self):
@@ -95,11 +100,26 @@ class GraphStore(AbstractContextManager):
             if len(nodes) - 1 > start:
                 ranges.append((start, len(nodes) - 1, source_start, previous))
             tags = json.loads(encoded_tags)
-            yield {'id': identifier, 'nodes': nodes, 'name': tags.get('name', ''),
-                   'highway': tags['highway'], 'pavement': bool(pavement), 'source_parts': [
-                       {'way_id': identifier, 'start': lo, 'end': hi, 'source_start': slo,
-                        'source_end': shi, 'reversed': False, 'tags': tags, 'pavement': bool(pavement)}
-                       for lo, hi, slo, shi in ranges]}
+            yield {
+                'id': identifier,
+                'nodes': nodes,
+                'name': tags.get('name', ''),
+                'highway': tags['highway'],
+                'pavement': bool(pavement),
+                'source_parts': [
+                    {
+                        'way_id': identifier,
+                        'start': lo,
+                        'end': hi,
+                        'source_start': slo,
+                        'source_end': shi,
+                        'reversed': False,
+                        'tags': tags,
+                        'pavement': bool(pavement),
+                    }
+                    for lo, hi, slo, shi in ranges
+                ],
+            }
 
     def iter_node_batches(self):
         cursor = self.db.execute('SELECT id,latitude,longitude FROM nodes WHERE latitude IS NOT NULL ORDER BY id')
@@ -119,8 +139,11 @@ def extract_graph(osm_file, store, *, bbox=None):
             refs = [n.ref for n in way.nodes]
             if len(refs) < 2:
                 return
-            tags = {key: value for key, value in way.tags
-                    if key in process.SOURCE_TAG_KEYS or key.startswith(process.SOURCE_TAG_PREFIXES)}
+            tags = {
+                key: value
+                for key, value in way.tags
+                if key in process.SOURCE_TAG_KEYS or key.startswith(process.SOURCE_TAG_PREFIXES)
+            }
             tags['highway'] = process.highway_of(way.tags)
             record = (json.dumps(tags, sort_keys=True), int(process.has_pavement(way.tags)), pack_nodes(refs))
             existing = store.db.execute('SELECT tags,pavement,nodes FROM raw_ways WHERE id=?', (way.id,)).fetchone()
@@ -141,9 +164,12 @@ def extract_graph(osm_file, store, *, bbox=None):
 
         def flush(self):
             try:
-                store.db.executemany('''UPDATE nodes SET
+                store.db.executemany(
+                    """UPDATE nodes SET
                     latitude=CASE WHEN latitude IS NULL OR (latitude=? AND longitude=?) THEN ? ELSE 1000 END,
-                    longitude=? WHERE id=?''', self.pending)
+                    longitude=? WHERE id=?""",
+                    self.pending,
+                )
             except sqlite3.IntegrityError as error:
                 raise ValueError('conflicting node coordinates') from error
             self.count += len(self.pending)

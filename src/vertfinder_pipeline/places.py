@@ -4,7 +4,6 @@ only needs the climbs table and OSM extracts covering it."""
 
 import math
 import sqlite3
-from pathlib import Path
 
 import numpy as np
 import osmium
@@ -14,9 +13,16 @@ from shapely import STRtree
 PLACE_WEIGHTS = {'city': 3, 'town': 3, 'suburb': 2, 'village': 2, 'quarter': 1, 'neighbourhood': 1, 'hamlet': 1}
 MAX_LOCALITY_M = 10_000
 
-NAMED_AREA_TAGS = [('leisure', 'park'), ('leisure', 'nature_reserve'), ('leisure', 'common'),
-                   ('landuse', 'forest'), ('landuse', 'recreation_ground'), ('natural', 'wood'),
-                   ('natural', 'heath'), ('boundary', 'national_park')]
+NAMED_AREA_TAGS = [
+    ('leisure', 'park'),
+    ('leisure', 'nature_reserve'),
+    ('leisure', 'common'),
+    ('landuse', 'forest'),
+    ('landuse', 'recreation_ground'),
+    ('natural', 'wood'),
+    ('natural', 'heath'),
+    ('boundary', 'national_park'),
+]
 # UK national parks and National Landscapes are protected_area class 5 and US National Forests class 6;
 # class 4 includes every SSSI.
 LANDSCAPE_PROTECT_CLASSES = {'2', '5', '6'}
@@ -79,8 +85,10 @@ class PlaceCollector(osmium.SimpleHandler):
 
     def area(self, a):
         name = english_name(a.tags)
-        if not name or not (a.tags.get('protect_class') in LANDSCAPE_PROTECT_CLASSES
-                            or any(a.tags.get(k) == v for k, v in NAMED_AREA_TAGS)):
+        if not name or not (
+            a.tags.get('protect_class') in LANDSCAPE_PROTECT_CLASSES
+            or any(a.tags.get(k) == v for k, v in NAMED_AREA_TAGS)
+        ):
             return
         try:
             polygon = shapely.from_wkb(self.wkb.create_multipolygon(a))
@@ -104,13 +112,14 @@ def nearest_localities(lats, lons, places):
     weights = np.array([p[2] for p in places], dtype=float)
     cell = MAX_LOCALITY_M / 111_000
     grid = {}
-    for j, (la, lo) in enumerate(zip(p_lat, p_lon)):
+    for j, (la, lo) in enumerate(zip(p_lat, p_lon, strict=True)):
         grid.setdefault((int(la // cell), int(lo // cell)), []).append(j)
-    for i, (lat, lon) in enumerate(zip(lats, lons)):
+    for i, (lat, lon) in enumerate(zip(lats, lons, strict=True)):
         gy, gx = int(lat // cell), int(lon // cell)
         lon_reach = math.ceil(1 / max(math.cos(math.radians(lat)), 0.1))
-        candidates = [j for dy in (-1, 0, 1) for dx in range(-lon_reach, lon_reach + 1)
-                      for j in grid.get((gy + dy, gx + dx), ())]
+        candidates = [
+            j for dy in (-1, 0, 1) for dx in range(-lon_reach, lon_reach + 1) for j in grid.get((gy + dy, gx + dx), ())
+        ]
         if not candidates:
             continue
         idx = np.array(candidates)
@@ -146,14 +155,14 @@ def annotate_places(db_path, osm_files):
     localities = nearest_localities(lats, lons, collector.places)
 
     db.execute('DROP TABLE IF EXISTS climb_places')
-    db.execute('''
+    db.execute("""
         CREATE TABLE climb_places (
             way_id   TEXT PRIMARY KEY,
             locality TEXT,
             area     TEXT,
             route    TEXT
         )
-    ''')
+    """)
     records = []
     for i, (way_id, _, _) in enumerate(rows):
         area = collector.areas.get(i)

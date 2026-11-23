@@ -1,15 +1,14 @@
 import copy
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
-from vertfinder_pipeline import processing_groups
-from vertfinder_pipeline import osm_extract
-from vertfinder_pipeline.regional_build import load_manifest, read_json
-from tests.test_osm_extract import TIMESTAMP, write_pbf
 from tests.test_coverage_geometry import rectangle
+from tests.test_osm_extract import TIMESTAMP, write_pbf
+from vertfinder_pipeline import osm_extract, processing_groups
+from vertfinder_pipeline.regional_build import load_manifest, read_json
 
 
 class ProcessingGroupsTest(unittest.TestCase):
@@ -18,23 +17,42 @@ class ProcessingGroupsTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name).resolve()
         for name, nodes, ways in [
-            ('a', {1: (0, 0), 2: (0, .01)}, [(101, [1, 2], {'highway': 'path'})]),
-            ('b', {2: (0, .01), 3: (0, .02)}, [(102, [2, 3], {'highway': 'path'})]),
-            ('c', {4: (1, 1), 5: (1, 1.01)}, [(103, [4, 5], {'highway': 'path'})])]:
+            ('a', {1: (0, 0), 2: (0, 0.01)}, [(101, [1, 2], {'highway': 'path'})]),
+            ('b', {2: (0, 0.01), 3: (0, 0.02)}, [(102, [2, 3], {'highway': 'path'})]),
+            ('c', {4: (1, 1), 5: (1, 1.01)}, [(103, [4, 5], {'highway': 'path'})]),
+        ]:
             write_pbf(self.root / f'{name}.osm.pbf', nodes, ways)
         (self.root / 'coverage.json').write_text(json.dumps(rectangle(-2, -2, 2, 2)))
-        self.regions = {'version': 1, 'output_root': 'old-builds', 'elevation_cache': 'cache',
-                        'min_free_disk_gib': 0, 'regions': [
-                            {'id': name, 'osm_file': f'{name}.osm.pbf', 'provider': 'fixture',
-                             'extract': name, 'snapshot': TIMESTAMP, **({'coverage': 'coverage.json'} if name != 'a' else {})}
-                            for name in ('a', 'b', 'c')]}
+        self.regions = {
+            'version': 1,
+            'output_root': 'old-builds',
+            'elevation_cache': 'cache',
+            'min_free_disk_gib': 0,
+            'regions': [
+                {
+                    'id': name,
+                    'osm_file': f'{name}.osm.pbf',
+                    'provider': 'fixture',
+                    'extract': name,
+                    'snapshot': TIMESTAMP,
+                    **({'coverage': 'coverage.json'} if name != 'a' else {}),
+                }
+                for name in ('a', 'b', 'c')
+            ],
+        }
         self.region_path = self.root / 'regions.json'
         self.region_path.write_text(json.dumps(self.regions))
         self.path = self.root / 'groups.json'
-        self.config = {'version': 1, 'regions_manifest': 'regions.json', 'expected_timestamp': TIMESTAMP,
-                       'output_root': 'prepared', 'build_output_root': 'builds', 'output_manifest': 'compiled.json',
-                       'min_free_disk_gib': 0, 'groups': [{'id': 'joint', 'members': ['a', 'b']},
-                                                       {'id': 'single', 'members': ['c']}]}
+        self.config = {
+            'version': 1,
+            'regions_manifest': 'regions.json',
+            'expected_timestamp': TIMESTAMP,
+            'output_root': 'prepared',
+            'build_output_root': 'builds',
+            'output_manifest': 'compiled.json',
+            'min_free_disk_gib': 0,
+            'groups': [{'id': 'joint', 'members': ['a', 'b']}, {'id': 'single', 'members': ['c']}],
+        }
 
     def save(self):
         self.path.write_text(json.dumps(self.config))
@@ -44,11 +62,15 @@ class ProcessingGroupsTest(unittest.TestCase):
         return processing_groups.prepare_groups(self.path)
 
     def test_member_accounting_and_root_aliases_are_rejected_before_outputs(self):
-        mutations = [({'groups': [{'id': 'joint', 'members': ['a', 'b']}]},),
-                     ({'groups': [{'id': 'joint', 'members': ['a', 'b', 'c', 'missing']}]},),
-                     ({'groups': [{'id': 'joint', 'members': ['a', 'b']}, {'id': 'single', 'members': ['b', 'c']}]},),
-                     ({'output_root': '.'},), ({'build_output_root': 'prepared/builds'},),
-                     ({'output_manifest': 'groups.json'},), ({'extra': True},)]
+        mutations = [
+            ({'groups': [{'id': 'joint', 'members': ['a', 'b']}]},),
+            ({'groups': [{'id': 'joint', 'members': ['a', 'b', 'c', 'missing']}]},),
+            ({'groups': [{'id': 'joint', 'members': ['a', 'b']}, {'id': 'single', 'members': ['b', 'c']}]},),
+            ({'output_root': '.'},),
+            ({'build_output_root': 'prepared/builds'},),
+            ({'output_manifest': 'groups.json'},),
+            ({'extra': True},),
+        ]
         original = copy.deepcopy(self.config)
         for (change,) in mutations:
             self.config = {**original, **change}
@@ -73,8 +95,11 @@ class ProcessingGroupsTest(unittest.TestCase):
 
     def test_multiple_members_sharing_one_premerged_input_reference_it_directly(self):
         union = self.root / 'existing-union.osm.pbf'
-        write_pbf(union, {1: (0, 0), 2: (0, .01), 3: (0, .02)},
-                  [(101, [1, 2], {'highway': 'path'}), (102, [2, 3], {'highway': 'path'})])
+        write_pbf(
+            union,
+            {1: (0, 0), 2: (0, 0.01), 3: (0, 0.02)},
+            [(101, [1, 2], {'highway': 'path'}), (102, [2, 3], {'highway': 'path'})],
+        )
         for member in self.regions['regions'][:2]:
             member['osm_file'] = str(union)
         self.region_path.write_text(json.dumps(self.regions))
@@ -111,8 +136,11 @@ class ProcessingGroupsTest(unittest.TestCase):
         self.assertNotEqual(previous, result['groups']['joint']['osm_file'])
         previous = result['groups']['joint']['osm_file']
         (self.root / 'b.osm.pbf').unlink()
-        write_pbf(self.root / 'b.osm.pbf', {2: (0, .01), 3: (0, .02)},
-                  [(102, [2, 3], {'highway': 'path', 'name': 'Changed'})])
+        write_pbf(
+            self.root / 'b.osm.pbf',
+            {2: (0, 0.01), 3: (0, 0.02)},
+            [(102, [2, 3], {'highway': 'path', 'name': 'Changed'})],
+        )
         self.assertNotEqual(previous, self.prepare()['groups']['joint']['osm_file'])
 
     def test_unowned_or_symlinked_compiled_outputs_are_preserved(self):
@@ -135,6 +163,7 @@ class ProcessingGroupsTest(unittest.TestCase):
         before = (self.root / 'compiled.json').read_bytes()
         original = processing_groups._merge_valid
         changed = False
+
         def mutate(*args):
             nonlocal changed
             result = original(*args)
@@ -142,9 +171,9 @@ class ProcessingGroupsTest(unittest.TestCase):
                 changed = True
                 path = self.root / 'b.osm.pbf'
                 path.unlink()
-                write_pbf(path, {2: (0, .01), 3: (0, .02)},
-                          [(102, [2, 3], {'highway': 'path', 'name': 'Changed'})])
+                write_pbf(path, {2: (0, 0.01), 3: (0, 0.02)}, [(102, [2, 3], {'highway': 'path', 'name': 'Changed'})])
             return result
+
         with patch('vertfinder_pipeline.processing_groups._merge_valid', side_effect=mutate):
             with self.assertRaises(RuntimeError):
                 self.prepare()
@@ -171,6 +200,7 @@ class ProcessingGroupsTest(unittest.TestCase):
     def test_manifest_edit_between_parse_and_initial_state_is_rejected(self):
         original = processing_groups._input_state
         changed = False
+
         def mutate(config):
             nonlocal changed
             if not changed:
@@ -179,6 +209,7 @@ class ProcessingGroupsTest(unittest.TestCase):
                 value['groups'][0]['id'] = 'renamed-joint'
                 self.path.write_text(json.dumps(value))
             return original(config)
+
         with patch('vertfinder_pipeline.processing_groups._input_state', side_effect=mutate):
             with self.assertRaises(RuntimeError):
                 self.prepare()
@@ -187,6 +218,7 @@ class ProcessingGroupsTest(unittest.TestCase):
     def test_region_manifest_edit_between_parse_and_initial_state_is_rejected(self):
         original = processing_groups._input_state
         changed = False
+
         def mutate(config):
             nonlocal changed
             if not changed:
@@ -195,6 +227,7 @@ class ProcessingGroupsTest(unittest.TestCase):
                 value['regions'][0]['extract'] = 'changed-description'
                 self.region_path.write_text(json.dumps(value))
             return original(config)
+
         with patch('vertfinder_pipeline.processing_groups._input_state', side_effect=mutate):
             with self.assertRaises(RuntimeError):
                 self.prepare()
@@ -206,15 +239,21 @@ class ProcessingGroupsTest(unittest.TestCase):
         original_hash = osm_extract.hash_file
         original_audit = processing_groups._audit
         changed = False
+
         def hash_recipe(path):
             digest = original_hash(path)
             return 'f' * 64 if changed and Path(path).name == 'osm_extract.py' else digest
+
         def change_after_audit(*args):
             nonlocal changed
             result = original_audit(*args)
             changed = True
             return result
-        with patch('vertfinder_pipeline.osm_extract.hash_file', side_effect=hash_recipe), patch('vertfinder_pipeline.processing_groups._audit', side_effect=change_after_audit):
+
+        with (
+            patch('vertfinder_pipeline.osm_extract.hash_file', side_effect=hash_recipe),
+            patch('vertfinder_pipeline.processing_groups._audit', side_effect=change_after_audit),
+        ):
             with self.assertRaises(RuntimeError):
                 self.prepare()
         self.assertEqual((self.root / 'compiled.json').read_bytes(), before)
@@ -224,18 +263,19 @@ class ProcessingGroupsTest(unittest.TestCase):
         pointer = self.root / 'prepared/groups/joint/completed.json'
         before = pointer.read_bytes()
         (self.root / 'b.osm.pbf').unlink()
-        write_pbf(self.root / 'b.osm.pbf', {2: (0, .01), 3: (0, .02)},
-                  [(102, [2, 3], {'highway': 'path', 'name': 'Changed'})])
+        write_pbf(
+            self.root / 'b.osm.pbf',
+            {2: (0, 0.01), 3: (0, 0.02)},
+            [(102, [2, 3], {'highway': 'path', 'name': 'Changed'})],
+        )
         (self.root / 'c.osm.pbf').unlink()
-        write_pbf(self.root / 'c.osm.pbf', {1: (0, 0), 5: (1, 1.01)},
-                  [(103, [1, 5], {'highway': 'path'})])
+        write_pbf(self.root / 'c.osm.pbf', {1: (0, 0), 5: (1, 1.01)}, [(103, [1, 5], {'highway': 'path'})])
         with self.assertRaises(RuntimeError):
             self.prepare()
         self.assertEqual(pointer.read_bytes(), before)
         candidate = read_json(pointer.with_name('candidate.json'))
         (self.root / 'c.osm.pbf').unlink()
-        write_pbf(self.root / 'c.osm.pbf', {4: (1, 1), 5: (1, 1.01)},
-                  [(103, [4, 5], {'highway': 'path'})])
+        write_pbf(self.root / 'c.osm.pbf', {4: (1, 1), 5: (1, 1.01)}, [(103, [4, 5], {'highway': 'path'})])
         result = self.prepare()
         self.assertEqual(result['groups']['joint']['status'], 'reused')
         self.assertEqual(read_json(pointer)['attempt'], candidate['attempt'])

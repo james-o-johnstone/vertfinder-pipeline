@@ -1,18 +1,18 @@
 import array
-from collections import Counter
-from functools import lru_cache
 import itertools
 import json
+from collections import Counter
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 
 from .disk_graph import GraphStore, pack_nodes, unpack_nodes
-from .way_chaining import _Section, _compatible, _id_key, _source_sections, source_properties
+from .way_chaining import _compatible, _id_key, _Section, _source_sections, source_properties
 
 
 def _schema(store):
-    store.db.executescript('''
+    store.db.executescript("""
         CREATE TABLE fragments (
             id INTEGER PRIMARY KEY, way_key TEXT, kind INTEGER, number INTEGER, text TEXT,
             lo INTEGER, hi INTEGER, nodes BLOB, tags TEXT, pavement INTEGER
@@ -38,7 +38,7 @@ def _schema(store):
             id INTEGER PRIMARY KEY, base_key TEXT, kind INTEGER, number INTEGER, text TEXT,
             nodes BLOB, parts TEXT, trace TEXT
         );
-    ''')
+    """)
 
 
 def _identity(identifier):
@@ -50,31 +50,51 @@ def _import_fragments(store, ways):
     for way in ways:
         parts = way.get('source_parts')
         if parts is None:
-            parts = [{'way_id': way['id'], 'start': 0, 'end': len(way['nodes']) - 1,
-                      'source_start': 0, 'source_end': len(way['nodes']) - 1, 'reversed': False,
-                      'tags': {'highway': way['highway'], 'name': way.get('name', ''), **way.get('tags', {})},
-                      'pavement': way.get('pavement', False)}]
+            parts = [
+                {
+                    'way_id': way['id'],
+                    'start': 0,
+                    'end': len(way['nodes']) - 1,
+                    'source_start': 0,
+                    'source_end': len(way['nodes']) - 1,
+                    'reversed': False,
+                    'tags': {'highway': way['highway'], 'name': way.get('name', ''), **way.get('tags', {})},
+                    'pavement': way.get('pavement', False),
+                }
+            ]
         for part in parts:
             start, end = part['start'], part['end']
-            if not (0 <= start < end < len(way['nodes'])
-                    and 0 <= part['source_start'] < part['source_end']
-                    and end - start == part['source_end'] - part['source_start']):
+            if not (
+                0 <= start < end < len(way['nodes'])
+                and 0 <= part['source_start'] < part['source_end']
+                and end - start == part['source_end'] - part['source_start']
+            ):
                 if len(way['nodes']) < 2:
                     continue
                 raise ValueError('Invalid source ranges')
-            nodes = way['nodes'][start:end + 1]
+            nodes = way['nodes'][start : end + 1]
             if part['reversed']:
                 nodes = nodes[::-1]
-            store.db.execute('''INSERT INTO fragments
-                (way_key,kind,number,text,lo,hi,nodes,tags,pavement) VALUES (?,?,?,?,?,?,?,?,?)''',
-                (*_identity(part['way_id']), part['source_start'], part['source_end'], pack_nodes(nodes),
-                 json.dumps(part['tags'], sort_keys=True), int(part.get('pavement', way.get('pavement', False)))))
+            store.db.execute(
+                """INSERT INTO fragments
+                (way_key,kind,number,text,lo,hi,nodes,tags,pavement) VALUES (?,?,?,?,?,?,?,?,?)""",
+                (
+                    *_identity(part['way_id']),
+                    part['source_start'],
+                    part['source_end'],
+                    pack_nodes(nodes),
+                    json.dumps(part['tags'], sort_keys=True),
+                    int(part.get('pavement', way.get('pavement', False))),
+                ),
+            )
             store.checkpoint('join: importing source fragments', len(nodes))
     store.db.commit()
 
 
 def _canonical_sources(store):
-    rows = store.db.execute('SELECT way_key,lo,hi,nodes,tags,pavement FROM fragments ORDER BY kind,number,text,lo,hi DESC')
+    rows = store.db.execute(
+        'SELECT way_key,lo,hi,nodes,tags,pavement FROM fragments ORDER BY kind,number,text,lo,hi DESC'
+    )
     count = 0
     for key, group in itertools.groupby(rows, key=lambda row: row[0]):
         originals = []
@@ -87,22 +107,46 @@ def _canonical_sources(store):
                     compact[node] = len(originals)
                     originals.append(node)
                 indices.append(compact[node])
-            ways.append({'nodes': indices, 'pavement': bool(pavement), 'source_parts': [
-                {'way_id': json.loads(key), 'start': 0, 'end': len(indices) - 1,
-                 'source_start': low, 'source_end': high, 'reversed': False,
-                 'tags': json.loads(tags), 'pavement': bool(pavement)}]})
+            ways.append(
+                {
+                    'nodes': indices,
+                    'pavement': bool(pavement),
+                    'source_parts': [
+                        {
+                            'way_id': json.loads(key),
+                            'start': 0,
+                            'end': len(indices) - 1,
+                            'source_start': low,
+                            'source_end': high,
+                            'reversed': False,
+                            'tags': json.loads(tags),
+                            'pavement': bool(pavement),
+                        }
+                    ],
+                }
+            )
         for section in _source_sections(ways):
             nodes = [originals[int(n)] for n in section.nodes]
-            store.db.execute('INSERT INTO sources(way_key,lo,hi,nodes,tags,pavement) VALUES (?,?,?,?,?,?)',
-                             (key, section.source_start, section.source_end, pack_nodes(nodes),
-                              json.dumps(section.tags, sort_keys=True), int(section.pavement)))
-            store.db.executemany('INSERT OR IGNORE INTO edges VALUES (?,?,?)',
-                                 ((min(a, b), max(a, b), key) for a, b in zip(nodes, nodes[1:]) if a != b))
+            store.db.execute(
+                'INSERT INTO sources(way_key,lo,hi,nodes,tags,pavement) VALUES (?,?,?,?,?,?)',
+                (
+                    key,
+                    section.source_start,
+                    section.source_end,
+                    pack_nodes(nodes),
+                    json.dumps(section.tags, sort_keys=True),
+                    int(section.pavement),
+                ),
+            )
+            store.db.executemany(
+                'INSERT OR IGNORE INTO edges VALUES (?,?,?)',
+                ((min(a, b), max(a, b), key) for a, b in itertools.pairwise(nodes) if a != b),
+            )
             count += 1
             store.checkpoint(f'join: {count:,} canonical source sections', len(nodes))
     store.db.commit()
     print(f'    join: {count:,} canonical source sections; building global degrees', flush=True)
-    store.db.executescript('''
+    store.db.executescript("""
         CREATE TABLE physical_edges AS SELECT lo,hi,count(*) AS owners FROM edges GROUP BY lo,hi;
         CREATE UNIQUE INDEX physical_edge_key ON physical_edges(lo,hi);
         CREATE TABLE degree AS SELECT node,count(*) AS degree FROM (
@@ -113,7 +157,7 @@ def _canonical_sources(store):
             JOIN physical_edges p ON p.lo=e.lo AND p.hi=e.hi WHERE p.owners>1;
         CREATE UNIQUE INDEX overlapping_owner ON overlapping(owner);
         UPDATE sources SET overlapping=1 WHERE way_key IN (SELECT owner FROM overlapping);
-    ''')
+    """)
     store.check_disk()
 
 
@@ -124,15 +168,28 @@ def _split_sections(store):
         repeated = {n for n, c in Counter(nodes).items() if c > 1}
         junctions = set()
         for start in range(0, len(nodes), 500):
-            batch = nodes[start:start + 500]
+            batch = nodes[start : start + 500]
             marks = ','.join('?' for _ in batch)
-            junctions.update(n for n, degree in store.db.execute(
-                f'SELECT node,degree FROM degree WHERE node IN ({marks})', batch) if degree != 2)
-        cuts = [0, *[i for i in range(1, len(nodes) - 1)
-                     if nodes[i] in junctions or nodes[i] in repeated or nodes[i - 1] == nodes[i + 1]], len(nodes) - 1]
-        for lo, hi in zip(cuts, cuts[1:]):
-            cursor = store.db.execute('''INSERT INTO sections(way_key,lo,hi,nodes,tags,pavement,overlapping)
-                VALUES (?,?,?,?,?,?,?)''', (key, low + lo, low + hi, pack_nodes(nodes[lo:hi + 1]), tags, pavement, overlap))
+            junctions.update(
+                n
+                for n, degree in store.db.execute(f'SELECT node,degree FROM degree WHERE node IN ({marks})', batch)
+                if degree != 2
+            )
+        cuts = [
+            0,
+            *[
+                i
+                for i in range(1, len(nodes) - 1)
+                if nodes[i] in junctions or nodes[i] in repeated or nodes[i - 1] == nodes[i + 1]
+            ],
+            len(nodes) - 1,
+        ]
+        for lo, hi in itertools.pairwise(cuts):
+            cursor = store.db.execute(
+                """INSERT INTO sections(way_key,lo,hi,nodes,tags,pavement,overlapping)
+                VALUES (?,?,?,?,?,?,?)""",
+                (key, low + lo, low + hi, pack_nodes(nodes[lo : hi + 1]), tags, pavement, overlap),
+            )
             index = cursor.lastrowid
             store.db.executemany('INSERT INTO ports VALUES (?,?)', ((2 * index, nodes[lo]), (2 * index + 1, nodes[hi])))
             count += 1
@@ -142,23 +199,32 @@ def _split_sections(store):
 
 def _section(store, identifier):
     key, lo, hi, blob, tags, pavement, overlapping = store.db.execute(
-        'SELECT way_key,lo,hi,nodes,tags,pavement,overlapping FROM sections WHERE id=?', (identifier,)).fetchone()
-    return _Section(json.loads(key), lo, hi, np.asarray(unpack_nodes(blob), dtype=np.int64),
-                    json.loads(tags), bool(pavement), bool(overlapping))
+        'SELECT way_key,lo,hi,nodes,tags,pavement,overlapping FROM sections WHERE id=?', (identifier,)
+    ).fetchone()
+    return _Section(
+        json.loads(key),
+        lo,
+        hi,
+        np.asarray(unpack_nodes(blob), dtype=np.int64),
+        json.loads(tags),
+        bool(pavement),
+        bool(overlapping),
+    )
 
 
 def _continuations(store):
     load = lru_cache(maxsize=4096)(lambda identifier: _section(store, identifier))
     maximum = 0
-    for node, in store.db.execute('SELECT DISTINCT node FROM ports ORDER BY node'):
-        ports = [p for p, in store.db.execute('SELECT port FROM ports WHERE node=? ORDER BY port', (node,))]
+    for (node,) in store.db.execute('SELECT DISTINCT node FROM ports ORDER BY node'):
+        ports = [p for (p,) in store.db.execute('SELECT port FROM ports WHERE node=? ORDER BY port', (node,))]
         maximum = max(maximum, len(ports))
         row = store.db.execute('SELECT degree FROM degree WHERE node=?', (node,)).fetchone()
         degree = row[0] if row else 0
         for port in ports:
             first, side = load(port // 2), port % 2
-            compatible = [other for other in ports if other != port
-                          and _compatible(first, side, load(other // 2), other % 2)]
+            compatible = [
+                other for other in ports if other != port and _compatible(first, side, load(other // 2), other % 2)
+            ]
             original = [other for other in compatible if load(other // 2).way_id == first.way_id]
             other = None
             if len(original) == 1:
@@ -172,8 +238,8 @@ def _continuations(store):
             if other is not None:
                 store.db.execute('INSERT INTO proposals VALUES (?,?)', (port, other))
         store.checkpoint('join: matching endpoint continuations', len(ports))
-    store.db.execute('''INSERT INTO pairs SELECT a.port,a.other FROM proposals a
-        JOIN proposals b ON a.other=b.port AND b.other=a.port''')
+    store.db.execute("""INSERT INTO pairs SELECT a.port,a.other FROM proposals a
+        JOIN proposals b ON a.other=b.port AND b.other=a.port""")
     store.db.commit()
     return maximum
 
@@ -202,7 +268,7 @@ def _start(store, seed):
 
 def _assemble(store):
     count = maximum = 0
-    for seed, in store.db.execute('SELECT id FROM sections ORDER BY id'):
+    for (seed,) in store.db.execute('SELECT id FROM sections ORDER BY id'):
         if _visited(store, seed):
             continue
         port = _start(store, seed)
@@ -213,11 +279,12 @@ def _assemble(store):
             index, side = port // 2, port % 2
             section = _section(store, index)
             values = section.nodes[::-1].tolist() if side else section.nodes.tolist()
-            edges = [(min(a, b), max(a, b)) for a, b in zip(values, values[1:]) if a != b]
+            edges = [(min(a, b), max(a, b)) for a, b in itertools.pairwise(values) if a != b]
             if len(set(edges)) != len(edges):
                 raise ValueError('Source section repeats a physical edge')
-            duplicate = any(store.db.execute('SELECT 1 FROM chain_edges WHERE lo=? AND hi=?', edge).fetchone()
-                            for edge in edges)
+            duplicate = any(
+                store.db.execute('SELECT 1 FROM chain_edges WHERE lo=? AND hi=?', edge).fetchone() for edge in edges
+            )
             if duplicate:
                 previous = _pair(store, port)
                 store.db.execute('DELETE FROM pairs WHERE port IN (?,?)', (port, previous))
@@ -228,17 +295,28 @@ def _assemble(store):
             if nodes and nodes[-1] != values[0]:
                 raise ValueError('Noncontiguous source join')
             nodes.extend(values[1:] if nodes else values)
-            parts.append({'way_id': section.way_id, 'start': start, 'end': len(nodes) - 1,
-                          'source_start': section.source_start, 'source_end': section.source_end,
-                          'reversed': side == 1, 'tags': section.tags, 'pavement': section.pavement})
+            parts.append(
+                {
+                    'way_id': section.way_id,
+                    'start': start,
+                    'end': len(nodes) - 1,
+                    'source_start': section.source_start,
+                    'source_end': section.source_end,
+                    'reversed': side == 1,
+                    'tags': section.tags,
+                    'pavement': section.pavement,
+                }
+            )
             other = _pair(store, 2 * index + (side ^ 1))
             if other is None:
                 break
             port = other
         base = min((p['way_id'] for p in parts), key=_id_key)
         trace = [[p['way_id'], p['source_start'], p['source_end'], p['reversed']] for p in parts]
-        store.db.execute('INSERT INTO chains(base_key,kind,number,text,nodes,parts,trace) VALUES (?,?,?,?,?,?,?)',
-                         (*_identity(base), pack_nodes(nodes), json.dumps(parts), json.dumps(trace)))
+        store.db.execute(
+            'INSERT INTO chains(base_key,kind,number,text,nodes,parts,trace) VALUES (?,?,?,?,?,?,?)',
+            (*_identity(base), pack_nodes(nodes), json.dumps(parts), json.dumps(trace)),
+        )
         maximum = max(maximum, len(nodes))
         count += 1
         store.checkpoint(f'join: {count:,} assembled chains', len(nodes))
@@ -259,20 +337,27 @@ def build_chains(store, ways=None):
 def iter_chains(store):
     def compare(first, second):
         def key(encoded):
-            return tuple((_id_key(identifier), start, end, reverse) for identifier, start, end, reverse in json.loads(encoded))
+            return tuple(
+                (_id_key(identifier), start, end, reverse) for identifier, start, end, reverse in json.loads(encoded)
+            )
+
         a, b = key(first), key(second)
         return (a > b) - (a < b)
 
     store.db.create_collation('source_order', compare)
-    rows = store.db.execute('''SELECT base_key,nodes,parts,
+    rows = store.db.execute("""SELECT base_key,nodes,parts,
         count(*) OVER (PARTITION BY base_key) AS total,
         row_number() OVER (PARTITION BY base_key ORDER BY trace COLLATE source_order) AS ordinal
-        FROM chains ORDER BY kind,number,text,trace COLLATE source_order''')
+        FROM chains ORDER BY kind,number,text,trace COLLATE source_order""")
     for base, blob, encoded, total, index in rows:
         identifier = json.loads(base)
         parts = json.loads(encoded)
-        yield {'id': f'{identifier}_j{index - 1}' if total > 1 else identifier,
-               'nodes': unpack_nodes(blob), 'source_parts': parts, **source_properties(parts)}
+        yield {
+            'id': f'{identifier}_j{index - 1}' if total > 1 else identifier,
+            'nodes': unpack_nodes(blob),
+            'source_parts': parts,
+            **source_properties(parts),
+        }
 
 
 def chain_ways_on_disk(ways, directory, *, batch_size=4096):

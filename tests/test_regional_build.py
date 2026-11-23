@@ -7,15 +7,16 @@ import sys
 import tempfile
 import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stdout, suppress
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
-from vertfinder_pipeline import regional_build
+
 from tests.osm_fixtures import write_osm
 from tests.test_elevation_sources import write_tile
+from vertfinder_pipeline import regional_build
 
 
 class ManifestFixture(unittest.TestCase):
@@ -26,9 +27,15 @@ class ManifestFixture(unittest.TestCase):
         self.osm = self.root / 'input.osm'
         self.osm.write_text('<osm version="0.6"></osm>')
         self.manifest = self.root / 'manifest.json'
-        self.data = {'version': 1, 'output_root': 'builds', 'elevation_cache': 'cache', 'elevation_source': 'copernicus',
-                     'regions': [{'id': 'test', 'osm_file': 'input.osm', 'provider': 'fixture',
-                                  'extract': 'test', 'snapshot': 'local'}]}
+        self.data = {
+            'version': 1,
+            'output_root': 'builds',
+            'elevation_cache': 'cache',
+            'elevation_source': 'copernicus',
+            'regions': [
+                {'id': 'test', 'osm_file': 'input.osm', 'provider': 'fixture', 'extract': 'test', 'snapshot': 'local'}
+            ],
+        }
 
     def load(self, data=None):
         self.manifest.write_text(json.dumps(data if data is not None else self.data))
@@ -68,12 +75,21 @@ class ManifestTest(ManifestFixture):
         self.assertFalse((self.root / 'builds').exists())
 
     def test_unknown_fields_types_and_ids_are_rejected(self):
-        mutations = [({'version': True}, {}), ({'version': 2}, {}), ({'typo': 1}, {}),
-                     ({'regions': []}, {}), ({'min_free_disk_gib': True}, {}),
-                     ({'min_free_disk_gib': float('nan')}, {}), ({'min_free_disk_gib': -1}, {}),
-                     ({'elevation_source': 'skadi'}, {}), ({}, {'id': '../escape'}),
-                     ({}, {'snapshot': ''}), ({}, {'osm_file': 'missing.osm'}),
-                     ({}, {'unexpected': 1}), ({'output_root': 12}, {})]
+        mutations = [
+            ({'version': True}, {}),
+            ({'version': 2}, {}),
+            ({'typo': 1}, {}),
+            ({'regions': []}, {}),
+            ({'min_free_disk_gib': True}, {}),
+            ({'min_free_disk_gib': float('nan')}, {}),
+            ({'min_free_disk_gib': -1}, {}),
+            ({'elevation_source': 'skadi'}, {}),
+            ({}, {'id': '../escape'}),
+            ({}, {'snapshot': ''}),
+            ({}, {'osm_file': 'missing.osm'}),
+            ({}, {'unexpected': 1}),
+            ({'output_root': 12}, {}),
+        ]
         for root_changes, region_changes in mutations:
             data = copy.deepcopy(self.data)
             data['regions'][0].update(region_changes)
@@ -91,24 +107,32 @@ class ManifestTest(ManifestFixture):
         polygon = {'type': 'Polygon', 'coordinates': [[[-3, 51], [-2, 51], [-2, 52], [-3, 51]]]}
         coverage = self.root / 'coverage.json'
         self.data['regions'][0]['coverage'] = 'coverage.json'
-        for geometry in [polygon, {'type': 'MultiPolygon', 'coordinates': [polygon['coordinates']]},
-                         {'type': 'Feature', 'geometry': polygon, 'properties': {}},
-                         {'type': 'FeatureCollection', 'features': [{'type': 'Feature', 'geometry': polygon}]}]:
+        for geometry in [
+            polygon,
+            {'type': 'MultiPolygon', 'coordinates': [polygon['coordinates']]},
+            {'type': 'Feature', 'geometry': polygon, 'properties': {}},
+            {'type': 'FeatureCollection', 'features': [{'type': 'Feature', 'geometry': polygon}]},
+        ]:
             coverage.write_text(json.dumps(geometry))
             self.assertEqual(self.load()['regions'][0]['coverage'], str(coverage))
-        for geometry in [{'type': 'Point', 'coordinates': [-3, 51]},
-                         {'type': 'Polygon', 'coordinates': [[[181, 51], [-2, 51], [-2, 52], [181, 51]]]},
-                         {'type': 'Polygon', 'coordinates': [[[-3, 51], [-2, 51], [-2, 52], [-3, 52]]]},
-                         {'type': 'FeatureCollection', 'features': []}]:
+        for geometry in [
+            {'type': 'Point', 'coordinates': [-3, 51]},
+            {'type': 'Polygon', 'coordinates': [[[181, 51], [-2, 51], [-2, 52], [181, 51]]]},
+            {'type': 'Polygon', 'coordinates': [[[-3, 51], [-2, 51], [-2, 52], [-3, 52]]]},
+            {'type': 'FeatureCollection', 'features': []},
+        ]:
             coverage.write_text(json.dumps(geometry))
             with self.subTest(geometry=geometry), self.assertRaises(ValueError):
                 self.load()
 
     def test_input_cache_and_output_aliases_are_rejected(self):
-        for changes in [{'output_root': '.'}, {'output_root': 'cache/builds'},
-                        {'elevation_cache': 'builds/cache'},
-                        {'output_root': str(regional_build.ROOT)},
-                        {'output_root': str(regional_build.PACKAGE)}]:
+        for changes in [
+            {'output_root': '.'},
+            {'output_root': 'cache/builds'},
+            {'elevation_cache': 'builds/cache'},
+            {'output_root': str(regional_build.ROOT)},
+            {'output_root': str(regional_build.PACKAGE)},
+        ]:
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 self.load({**self.data, **changes})
         (self.root / 'alias').symlink_to(self.root / 'cache', target_is_directory=True)
@@ -122,16 +146,20 @@ class FingerprintTest(ManifestFixture):
         actual = regional_build.hash_file
         original = regional_build.pipeline_signature({})
         for filename in ('climb_cores.py', 'viewfinder.py', 'dataset_metadata.py'):
-            def changed(path):
+
+            def changed(path, filename=filename):
                 return '0' * 64 if Path(path).name == filename else actual(path)
+
             with self.subTest(filename=filename), patch.object(regional_build, 'hash_file', changed):
                 self.assertNotEqual(regional_build.pipeline_signature({}), original)
 
     def test_backend_source_change_invalidates_reuse(self):
         before = regional_build.pipeline_signature({})
         original = regional_build.hash_file
+
         def changed(path):
             return '0' * 64 if Path(path).name == 'disk_chaining.py' else original(path)
+
         with patch('vertfinder_pipeline.regional_build.hash_file', side_effect=changed):
             self.assertNotEqual(regional_build.pipeline_signature({}), before)
 
@@ -195,10 +223,12 @@ class RunnerRestartTest(ManifestFixture):
     def test_final_signature_rejection_retains_successful_worker_spool(self):
         original = regional_build.fingerprint_region
         calls = 0
+
         def changed(*args):
             nonlocal calls
             calls += 1
             return original(*args) if calls == 1 else '0' * 64
+
         with patch('vertfinder_pipeline.regional_build.fingerprint_region', side_effect=changed):
             with self.assertRaisesRegex(RuntimeError, 'changed during build'):
                 self.run_build()
@@ -221,7 +251,10 @@ class RunnerRestartTest(ManifestFixture):
         config = self.load()
         attempt = self.root / 'disk-worker'
         attempt.mkdir()
-        with patch('vertfinder_pipeline.process.extract_ways', side_effect=AssertionError('legacy extraction used')), redirect_stdout(StringIO()):
+        with (
+            patch('vertfinder_pipeline.process.extract_ways', side_effect=AssertionError('legacy extraction used')),
+            redirect_stdout(StringIO()),
+        ):
             report = regional_build.run_worker(config, config['regions'][0], attempt)
         self.assertEqual(report['hill_count'], 1)
         self.assertEqual(report['options']['graph_backend'], 'sqlite')
@@ -240,9 +273,12 @@ class RunnerRestartTest(ManifestFixture):
         config = self.load()
         attempt = self.root / 'failed-disk-worker'
         attempt.mkdir()
-        with patch('vertfinder_pipeline.disk_chaining.build_chains', side_effect=RuntimeError('injected graph failure')), redirect_stdout(StringIO()):
-            with self.assertRaisesRegex(RuntimeError, 'injected graph failure'):
-                regional_build.run_worker(config, config['regions'][0], attempt)
+        with (
+            patch('vertfinder_pipeline.disk_chaining.build_chains', side_effect=RuntimeError('injected graph failure')),
+            redirect_stdout(StringIO()),
+            self.assertRaisesRegex(RuntimeError, 'injected graph failure'),
+        ):
+            regional_build.run_worker(config, config['regions'][0], attempt)
         self.assertTrue((attempt / 'graph.sqlite').exists())
         self.assertEqual(json.loads((attempt / 'report.json').read_text())['status'], 'failed')
         self.assertFalse((attempt / 'completed.json').exists())
@@ -252,10 +288,12 @@ class RunnerRestartTest(ManifestFixture):
         attempt = self.root / 'tile-worker'
         attempt.mkdir()
         run = subprocess.run
+
         def inspected(command, *args, **kwargs):
             if '-Z10' in command:
                 self.assertEqual(kwargs['env']['TIPPECANOE_MAX_THREADS'], '1')
             return run(command, *args, **kwargs)
+
         with patch('subprocess.run', side_effect=inspected), redirect_stdout(StringIO()):
             report = regional_build.run_worker(config, config['regions'][0], attempt)
         self.assertEqual(report['tile_status'], 'completed')
@@ -263,9 +301,15 @@ class RunnerRestartTest(ManifestFixture):
     def test_nonobject_worker_report_does_not_lose_supervisor_observations(self):
         def stopped(command, attempt, lock_fd, **options):
             (attempt / 'report.json').write_text('[]')
-            options['observations'].update(exit_code=-9, peak_rss_bytes=12345,
-                sampled_peak_rss_bytes=12345, min_free_disk_bytes=1, stop_reason='disk_reserve')
+            options['observations'].update(
+                exit_code=-9,
+                peak_rss_bytes=12345,
+                sampled_peak_rss_bytes=12345,
+                min_free_disk_bytes=1,
+                stop_reason='disk_reserve',
+            )
             return -9, 12345
+
         self.load()
         with patch('vertfinder_pipeline.regional_build._run_child', side_effect=stopped):
             with self.assertRaises(RuntimeError):
@@ -285,8 +329,11 @@ class RunnerRestartTest(ManifestFixture):
         self.write_input(self.osm)
 
     def write_input(self, path, empty=False):
-        write_osm(path, {1: (51.5, -2.7), 2: (51.5, -2.696), 3: (51.5, -2.692)},
-                  [] if empty else [{'id': 101, 'nodes': [1, 2, 3], 'tags': {'highway': 'path'}}])
+        write_osm(
+            path,
+            {1: (51.5, -2.7), 2: (51.5, -2.696), 3: (51.5, -2.692)},
+            [] if empty else [{'id': 101, 'nodes': [1, 2, 3], 'tags': {'highway': 'path'}}],
+        )
 
     def run_build(self):
         self.load()
@@ -325,6 +372,7 @@ class RunnerRestartTest(ManifestFixture):
 
     def test_viewfinder_worker_records_actual_source_and_dataset_credit(self):
         from vertfinder_pipeline.dataset_metadata import read_metadata
+
         self.data['elevation_source'] = 'viewfinder'
         values = np.tile(np.arange(3601, dtype='>i2') * 4, (3601, 1)).astype('>i2')
         (self.cache / 'N51W003.hgt').write_bytes(values.tobytes())
@@ -349,8 +397,10 @@ class RunnerRestartTest(ManifestFixture):
         self.assertFalse((self.root / 'builds/third/completed.json').exists())
         self.write_input(self.root / 'third.osm')
         result = self.run_build()
-        self.assertEqual([(entry['id'], entry['status']) for entry in result['regions']],
-                         [('test', 'reused'), ('second', 'reused'), ('third', 'built')])
+        self.assertEqual(
+            [(entry['id'], entry['status']) for entry in result['regions']],
+            [('test', 'reused'), ('second', 'reused'), ('third', 'built')],
+        )
         self.assertEqual(first, self.pointer())
         self.assertEqual(second, self.pointer('second'))
 
@@ -364,16 +414,32 @@ class RunnerRestartTest(ManifestFixture):
         self.assertEqual(self.run_build()['regions'][0]['status'], 'reused')
 
     def test_missing_input_sample_preserves_other_qualifying_hills(self):
-        write_osm(self.osm, {1: (51.5, -2.7), 2: (51.5, -2.696), 3: (51.5, -2.692),
-                             4: (51.6, -2.7), 5: (51.6, -2.696), 6: (51.6, -2.692)},
-                  [{'id': 101, 'nodes': [1, 2, 3], 'tags': {'highway': 'path'}},
-                   {'id': 202, 'nodes': [4, 5, 6], 'tags': {'highway': 'path'}}])
+        write_osm(
+            self.osm,
+            {
+                1: (51.5, -2.7),
+                2: (51.5, -2.696),
+                3: (51.5, -2.692),
+                4: (51.6, -2.7),
+                5: (51.6, -2.696),
+                6: (51.6, -2.692),
+            },
+            [
+                {'id': 101, 'nodes': [1, 2, 3], 'tags': {'highway': 'path'}},
+                {'id': 202, 'nodes': [4, 5, 6], 'tags': {'highway': 'path'}},
+            ],
+        )
         config = self.load()
         attempt = self.root / 'void-build'
         attempt.mkdir()
+
         def missing_samples(sampler, latitudes, longitudes):
             return np.array([0, np.nan, 100, 0, 100, 200])
-        with patch('vertfinder_pipeline.elevation_sources.CopernicusSampler.sample', missing_samples), redirect_stdout(StringIO()):
+
+        with (
+            patch('vertfinder_pipeline.elevation_sources.CopernicusSampler.sample', missing_samples),
+            redirect_stdout(StringIO()),
+        ):
             report = regional_build.run_worker(config, config['regions'][0], attempt)
         self.assertEqual(report['hill_count'], 1)
         self.assertEqual(report['valid_elevation_nodes'], 5)
@@ -409,7 +475,7 @@ class RunnerRestartTest(ManifestFixture):
         self.assertFalse(pointer_path.is_symlink())
 
     def test_insufficient_disk_fails_before_starting_worker(self):
-        self.data['min_free_disk_gib'] = 10 ** 9
+        self.data['min_free_disk_gib'] = 10**9
         with self.assertRaises(RuntimeError):
             self.run_build()
         self.assertFalse((self.root / 'builds/test/completed.json').exists())
@@ -418,16 +484,22 @@ class RunnerRestartTest(ManifestFixture):
         directory = self.root / 'bin'
         directory.mkdir()
         script = directory / 'tippecanoe'
-        script.write_text(f'#!{sys.executable}\nimport sys, os, time\n'
-                          'if "--version" in sys.argv:\n print("fixture tippecanoe 1")\n sys.exit(0)\n' + body)
+        script.write_text(
+            f'#!{sys.executable}\nimport sys, os, time\n'
+            'if "--version" in sys.argv:\n print("fixture tippecanoe 1")\n sys.exit(0)\n' + body
+        )
         script.chmod(0o755)
         return {**os.environ, 'PATH': f'{directory}{os.pathsep}{os.environ["PATH"]}'}
 
     def test_failed_tile_command_preserves_failed_attempt_without_pointer(self):
         env = self.fake_tippecanoe('sys.exit(7)\n')
         self.load()
-        result = subprocess.run([*regional_build.cli_command('build-regions'),
-                                 '--manifest', str(self.manifest)], capture_output=True, text=True, env=env)
+        result = subprocess.run(
+            [*regional_build.cli_command('build-regions'), '--manifest', str(self.manifest)],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.root / 'builds/test/completed.json').exists())
         report = json.loads(next((self.root / 'builds/test/attempts').glob('*/report.json')).read_text())
@@ -437,13 +509,16 @@ class RunnerRestartTest(ManifestFixture):
     def test_budget_failure_keeps_previous_pointer_and_parent_observations(self):
         self.run_build()
         pointer = self.pointer()
-        self.data['max_rss_gib'] = .00001
+        self.data['max_rss_gib'] = 0.00001
         with self.assertRaises(RuntimeError):
             self.run_build()
         self.assertEqual(self.pointer(), pointer)
         previous = Path(pointer['attempt']).name
-        reports = [json.loads(path.read_text()) for path in (self.root / 'builds/test/attempts').glob('*/report.json')
-                   if path.parent.name != previous]
+        reports = [
+            json.loads(path.read_text())
+            for path in (self.root / 'builds/test/attempts').glob('*/report.json')
+            if path.parent.name != previous
+        ]
         self.assertEqual(len(reports), 1)
         self.assertEqual(reports[0]['status'], 'failed')
         self.assertEqual(reports[0]['stop_reason'], 'rss_limit')
@@ -461,7 +536,7 @@ class RunnerRestartTest(ManifestFixture):
         try:
             deadline = time.monotonic() + 15
             while not marker.exists() and time.monotonic() < deadline and child.poll() is None:
-                time.sleep(.02)
+                time.sleep(0.02)
             self.assertTrue(marker.exists(), 'worker did not reach tile generation')
             competing = subprocess.run(command, capture_output=True, text=True, env=env, timeout=5)
             self.assertNotEqual(competing.returncode, 0)
@@ -473,7 +548,9 @@ class RunnerRestartTest(ManifestFixture):
             self.assertFalse((self.root / 'builds/test/completed.json').exists())
             with self.assertRaises(ProcessLookupError):
                 os.kill(report['worker_pid'], 0)
-            state = subprocess.run(['ps', '-o', 'stat=', '-p', marker.read_text()], capture_output=True, text=True).stdout.strip()
+            state = subprocess.run(
+                ['ps', '-o', 'stat=', '-p', marker.read_text()], capture_output=True, text=True
+            ).stdout.strip()
             self.assertTrue(not state or state.startswith('Z'), f'tile child still live: {state}')
         finally:
             if child.poll() is None:
@@ -486,10 +563,12 @@ class RunnerRestartTest(ManifestFixture):
         attempt.mkdir()
         marker = attempt / 'pids.json'
         script = attempt / 'crash.py'
-        script.write_text('import os, signal, subprocess, sys, json\n'
-                          'tool = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])\n'
-                          f'open({str(marker)!r}, "w").write(json.dumps({{"worker":os.getpid(),"tool":tool.pid}}))\n'
-                          'os.kill(os.getpid(), signal.SIGKILL)\n')
+        script.write_text(
+            'import os, signal, subprocess, sys, json\n'
+            'tool = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])\n'
+            f'open({str(marker)!r}, "w").write(json.dumps({{"worker":os.getpid(),"tool":tool.pid}}))\n'
+            'os.kill(os.getpid(), signal.SIGKILL)\n'
+        )
         try:
             with (self.root / 'lock').open('a') as lock:
                 code, _ = regional_build._run_child([sys.executable, str(script)], attempt, lock.fileno())
@@ -497,15 +576,14 @@ class RunnerRestartTest(ManifestFixture):
             pids = json.loads(marker.read_text())
             deadline = time.monotonic() + 3
             while True:
-                state = subprocess.run(['ps', '-o', 'stat=', '-p', str(pids['tool'])],
-                                       capture_output=True, text=True).stdout.strip()
+                state = subprocess.run(
+                    ['ps', '-o', 'stat=', '-p', str(pids['tool'])], capture_output=True, text=True
+                ).stdout.strip()
                 if not state or state.startswith('Z') or time.monotonic() >= deadline:
                     break
-                time.sleep(.02)
+                time.sleep(0.02)
             self.assertTrue(not state or state.startswith('Z'), f'tool survived worker death: {state}')
         finally:
             if marker.exists():
-                try:
+                with suppress(ProcessLookupError):
                     os.killpg(json.loads(marker.read_text())['worker'], signal.SIGKILL)
-                except ProcessLookupError:
-                    pass

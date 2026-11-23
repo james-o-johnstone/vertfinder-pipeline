@@ -1,10 +1,10 @@
-from functools import lru_cache
 import io
 import math
-from pathlib import Path
 import tempfile
 import threading
 import zipfile
+from functools import lru_cache
+from pathlib import Path
 
 import rasterio
 import requests
@@ -64,7 +64,10 @@ class RemoteArchive(io.RawIOBase):
             headers['If-Match'] = self.etag
         with requests.get(self.url, headers=headers, stream=True, timeout=(15, 60)) as response:
             response.raise_for_status()
-            if response.status_code != 206 or response.headers.get('Content-Range') != f'bytes {self.position}-{end}/{self.size}':
+            if (
+                response.status_code != 206
+                or response.headers.get('Content-Range') != f'bytes {self.position}-{end}/{self.size}'
+            ):
                 raise ValueError('Viewfinder archive server did not honor the exact HTTP Range')
             etag = response.headers.get('ETag')
             if self.etag is not None and etag is not None and etag != self.etag:
@@ -148,7 +151,7 @@ class ViewfinderStore(_TileStore):
 
 
 class ViewfinderSampler(CopernicusSampler):
-    def __init__(self, cache_dir=VIEWFINDER_CACHE_DIR, *, cache_bytes=128 * 1024 ** 2):
+    def __init__(self, cache_dir=VIEWFINDER_CACHE_DIR, *, cache_bytes=128 * 1024**2):
         self.store = ViewfinderStore(cache_dir, cache_bytes=cache_bytes)
 
 

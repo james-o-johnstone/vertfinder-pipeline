@@ -1,5 +1,5 @@
-import hashlib
 import fcntl
+import hashlib
 import importlib.metadata
 import json
 import math
@@ -13,27 +13,42 @@ import sys
 import time
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-
 
 PACKAGE = Path(__file__).resolve().parent
 ROOT = PACKAGE.parents[1]
-SOURCE_FILES = [*sorted(path for path in PACKAGE.iterdir() if path.suffix in ('.py', '.json', '.mjs')),
-                ROOT / 'package-lock.json']
-BUILD_OPTIONS = {'min_dist_m': 200, 'min_avg_grad': 5, 'min_prominence_m': 5,
-                 'elevation_source': 'copernicus', 'distribution': 'AWS GLO-30 2021',
-                 'sampling': 'bilinear', 'tile_minzoom': 10, 'tile_maxzoom': 16,
-                  'layer': 'gradients', 'tippecanoe_threads': 1, 'graph_backend': 'sqlite',
-                  'graph_batch_size': 4096, 'sqlite_cache_kib': 32768,
-                   'elevation_batch_size': 262144, 'terrain_cache_bytes': 2 * 1024 ** 3}
+SOURCE_FILES = [
+    *sorted(path for path in PACKAGE.iterdir() if path.suffix in ('.py', '.json', '.mjs')),
+    ROOT / 'package-lock.json',
+]
+BUILD_OPTIONS = {
+    'min_dist_m': 200,
+    'min_avg_grad': 5,
+    'min_prominence_m': 5,
+    'elevation_source': 'copernicus',
+    'distribution': 'AWS GLO-30 2021',
+    'sampling': 'bilinear',
+    'tile_minzoom': 10,
+    'tile_maxzoom': 16,
+    'layer': 'gradients',
+    'tippecanoe_threads': 1,
+    'graph_backend': 'sqlite',
+    'graph_batch_size': 4096,
+    'sqlite_cache_kib': 32768,
+    'elevation_batch_size': 262144,
+    'terrain_cache_bytes': 2 * 1024**3,
+}
 
 
 def build_options(source='viewfinder'):
     if source not in ('viewfinder', 'copernicus'):
         raise ValueError('Regional source must be viewfinder or copernicus')
-    return {**BUILD_OPTIONS, 'elevation_source': source,
-            'distribution': 'Viewfinder Panoramas 1 arcsecond' if source == 'viewfinder' else 'AWS GLO-30 2021'}
+    return {
+        **BUILD_OPTIONS,
+        'elevation_source': source,
+        'distribution': 'Viewfinder Panoramas 1 arcsecond' if source == 'viewfinder' else 'AWS GLO-30 2021',
+    }
 
 
 def cli_command(*arguments):
@@ -53,8 +68,7 @@ def read_json(path):
         raise ValueError(f'Nonfinite JSON value: {value}')
 
     try:
-        return json.loads(Path(path).read_text(), object_pairs_hook=unique_object,
-                          parse_constant=invalid_constant)
+        return json.loads(Path(path).read_text(), object_pairs_hook=unique_object, parse_constant=invalid_constant)
     except (OSError, json.JSONDecodeError) as error:
         raise ValueError(f'Cannot read JSON {path}: {error}') from error
 
@@ -106,17 +120,25 @@ def validate_coverage(value):
             if not isinstance(ring, list) or len(ring) < 4 or ring[0] != ring[-1]:
                 raise ValueError('Coverage ring must be closed with at least four positions')
             for position in ring:
-                if (not isinstance(position, list) or len(position) not in (2, 3)
-                        or not all(_finite(number) for number in position)
-                        or not -180 <= position[0] <= 180 or not -90 <= position[1] <= 90):
+                if (
+                    not isinstance(position, list)
+                    or len(position) not in (2, 3)
+                    or not all(_finite(number) for number in position)
+                    or not -180 <= position[0] <= 180
+                    or not -90 <= position[1] <= 90
+                ):
                     raise ValueError('Coverage coordinate must be finite WGS84')
 
 
 def load_manifest(path):
     path = Path(path).resolve()
     config = read_json(path)
-    _fields(config, {'version', 'output_root', 'elevation_cache', 'regions'},
-            {'elevation_source', 'min_free_disk_gib', 'max_rss_gib'}, 'manifest')
+    _fields(
+        config,
+        {'version', 'output_root', 'elevation_cache', 'regions'},
+        {'elevation_source', 'min_free_disk_gib', 'max_rss_gib'},
+        'manifest',
+    )
     if type(config['version']) is not int or config['version'] != 1:
         raise ValueError('Manifest version must be 1')
     config['elevation_source'] = config.get('elevation_source', 'viewfinder')
@@ -173,14 +195,24 @@ def hash_file(path):
 
 
 def fingerprint_region(config, region, tool_versions):
-    record = {'config': {key: value for key, value in config.items() if key != 'regions'},
-              'region': region, 'versions': tool_versions, 'options': build_options(config['elevation_source']),
-              'input_hash': hash_file(region['osm_file']),
-              'coverage_hash': hash_file(region['coverage']) if region.get('coverage') else None,
-              'resume_hash': hash_file(region['resume_from']) if region.get('resume_from') else None,
-              'implementation': {str(path.relative_to(ROOT)) if path.is_relative_to(ROOT) else str(path):
-                                 hash_file(path) if path.is_file() else None for path in SOURCE_FILES}}
-    return hashlib.sha256(json.dumps(record, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
+    record = {
+        'config': {key: value for key, value in config.items() if key != 'regions'},
+        'region': region,
+        'versions': tool_versions,
+        'options': build_options(config['elevation_source']),
+        'input_hash': hash_file(region['osm_file']),
+        'coverage_hash': hash_file(region['coverage']) if region.get('coverage') else None,
+        'resume_hash': hash_file(region['resume_from']) if region.get('resume_from') else None,
+        'implementation': {
+            str(path.relative_to(ROOT)) if path.is_relative_to(ROOT) else str(path): hash_file(path)
+            if path.is_file()
+            else None
+            for path in SOURCE_FILES
+        },
+    }
+    return hashlib.sha256(
+        json.dumps(record, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+    ).hexdigest()
 
 
 def atomic_json(path, value):
@@ -205,8 +237,9 @@ def tool_versions():
         executable = shutil.which(name)
         if not executable:
             raise RuntimeError(f'Required executable is missing: {name}')
-        result = subprocess.run([executable, '--version'], check=True, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, text=True)
+        result = subprocess.run(
+            [executable, '--version'], check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+        )
         versions[name] = result.stdout.strip()
         versions[f'{name}_path'] = str(Path(executable).resolve())
     versions['pmtiles'] = read_json(ROOT / 'node_modules/pmtiles/package.json')['version']
@@ -215,18 +248,23 @@ def tool_versions():
 
 def pipeline_signature(versions=None):
     versions = versions if versions is not None else tool_versions()
-    record = {'options': BUILD_OPTIONS,
-              'code': {str(path.relative_to(ROOT)): hash_file(path) for path in SOURCE_FILES
-                       if path.suffix == '.py'},
-              'dependencies': {name: versions.get(name) for name in ('python', 'osmium', 'numpy', 'rasterio', 'requests', 'tqdm')}}
+    record = {
+        'options': BUILD_OPTIONS,
+        'code': {str(path.relative_to(ROOT)): hash_file(path) for path in SOURCE_FILES if path.suffix == '.py'},
+        'dependencies': {
+            name: versions.get(name) for name in ('python', 'osmium', 'numpy', 'rasterio', 'requests', 'tqdm')
+        },
+    }
     return hashlib.sha256(json.dumps(record, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
 def _check_disk(config, path):
     free = shutil.disk_usage(path).free
-    required = config['min_free_disk_gib'] * 1024 ** 3
+    required = config['min_free_disk_gib'] * 1024**3
     if free < required:
-        raise RuntimeError(f'Insufficient free disk: {free / 1024 ** 3:.1f} GiB; reserve {config["min_free_disk_gib"]} GiB')
+        raise RuntimeError(
+            f'Insufficient free disk: {free / 1024**3:.1f} GiB; reserve {config["min_free_disk_gib"]} GiB'
+        )
 
 
 def _safe_directory(path, root):
@@ -258,9 +296,15 @@ def _interrupt_handlers():
 def _run_child(command, attempt, lock_fd, *, min_free_disk_gib=0, max_rss_gib=6, observations=None):
     from .build_resources import run_budgeted_child
 
-    result = run_budgeted_child(command, attempt, attempt / 'build.log', lock_fd,
-                               min_free_disk_gib=min_free_disk_gib, max_rss_gib=max_rss_gib,
-                               observations=observations)
+    result = run_budgeted_child(
+        command,
+        attempt,
+        attempt / 'build.log',
+        lock_fd,
+        min_free_disk_gib=min_free_disk_gib,
+        max_rss_gib=max_rss_gib,
+        observations=observations,
+    )
     return result['exit_code'], result['peak_rss_bytes']
 
 
@@ -297,25 +341,37 @@ def _finalize_scratch(attempt, database, report):
 
 def run_worker(config, region, attempt):
     from . import process
-    from .disk_graph import GraphStore, extract_graph
     from .disk_chaining import build_chains
+    from .disk_graph import GraphStore, extract_graph
     from .disk_pipeline import sample_graph_elevations, write_graph_climbs
-    from .regional_resume import graph_source_hashes, sampling_signature, restore_checkpoint
     from .regional_artifacts import hash_artifacts, validate_attempt
+    from .regional_resume import graph_source_hashes, restore_checkpoint, sampling_signature
 
     attempt = Path(attempt)
     started = time.monotonic()
     versions = tool_versions()
-    report = {'status': 'running', 'stage': 'starting', 'region': region, 'worker_pid': os.getpid(),
-              'build_kind': 'regional', 'pipeline_signature': pipeline_signature(versions),
-              'started_at': datetime.now(timezone.utc).isoformat(), 'timings_seconds': {},
-              'fingerprint': fingerprint_region(config, region, versions), 'versions': versions,
-               'options': build_options(config.get('elevation_source', 'viewfinder')), 'snapshot_status': 'unverified',
-              'coverage_status': 'declared_unverified' if region.get('coverage') else 'not_declared',
-               'production_ready': False, 'scratch_cleaned': False}
-    report['inputs'] = {label: {'path': region[field], 'sha256': hash_file(region[field]),
-                               'bytes': Path(region[field]).stat().st_size}
-                       for label, field in (('osm', 'osm_file'), ('coverage', 'coverage')) if field in region}
+    report = {
+        'status': 'running',
+        'stage': 'starting',
+        'region': region,
+        'worker_pid': os.getpid(),
+        'build_kind': 'regional',
+        'pipeline_signature': pipeline_signature(versions),
+        'started_at': datetime.now(UTC).isoformat(),
+        'timings_seconds': {},
+        'fingerprint': fingerprint_region(config, region, versions),
+        'versions': versions,
+        'options': build_options(config.get('elevation_source', 'viewfinder')),
+        'snapshot_status': 'unverified',
+        'coverage_status': 'declared_unverified' if region.get('coverage') else 'not_declared',
+        'production_ready': False,
+        'scratch_cleaned': False,
+    }
+    report['inputs'] = {
+        label: {'path': region[field], 'sha256': hash_file(region[field]), 'bytes': Path(region[field]).stat().st_size}
+        for label, field in (('osm', 'osm_file'), ('coverage', 'coverage'))
+        if field in region
+    }
     report.update(graph_source_hashes=graph_source_hashes(), sampling_signature=sampling_signature())
     if region.get('resume_from'):
         report['inputs']['resume'] = {'path': region['resume_from'], 'sha256': hash_file(region['resume_from'])}
@@ -342,34 +398,70 @@ def run_worker(config, region, attempt):
         save()
         database = attempt / 'climbs.db'
         if region.get('resume_from'):
-            report.update(stage('resume_graph', lambda: restore_checkpoint(
-                region['resume_from'], region, attempt / 'graph.sqlite', min_free_disk_gib=config['min_free_disk_gib'],
-                options=report['options'])))
-        with GraphStore(attempt / 'graph.sqlite', batch_size=BUILD_OPTIONS['graph_batch_size'],
-                        min_free_disk_gib=config['min_free_disk_gib']) as store:
+            report.update(
+                stage(
+                    'resume_graph',
+                    lambda: restore_checkpoint(
+                        region['resume_from'],
+                        region,
+                        attempt / 'graph.sqlite',
+                        min_free_disk_gib=config['min_free_disk_gib'],
+                        options=report['options'],
+                    ),
+                )
+            )
+        with GraphStore(
+            attempt / 'graph.sqlite',
+            batch_size=BUILD_OPTIONS['graph_batch_size'],
+            min_free_disk_gib=config['min_free_disk_gib'],
+        ) as store:
             if not region.get('resume_from'):
                 report.update(stage('extract', lambda: extract_graph(region['osm_file'], store)))
                 report.update(stage('join', lambda: build_chains(store)))
-            report.update(stage('elevations', lambda: sample_graph_elevations(
-                store, config['elevation_cache'], batch_size=BUILD_OPTIONS['elevation_batch_size'],
-                cache_bytes=BUILD_OPTIONS['terrain_cache_bytes'], elevation_source=config['elevation_source'])))
-            report.update(stage('database', lambda: write_graph_climbs(store, database, elevation_source=config['elevation_source'])))
+            report.update(
+                stage(
+                    'elevations',
+                    lambda: sample_graph_elevations(
+                        store,
+                        config['elevation_cache'],
+                        batch_size=BUILD_OPTIONS['elevation_batch_size'],
+                        cache_bytes=BUILD_OPTIONS['terrain_cache_bytes'],
+                        elevation_source=config['elevation_source'],
+                    ),
+                )
+            )
+            report.update(
+                stage(
+                    'database', lambda: write_graph_climbs(store, database, elevation_source=config['elevation_source'])
+                )
+            )
             report['spool_bytes'] = store.path.stat().st_size
         geojson = attempt / 'gradients-ways.geojson'
         report['tile_features'] = stage('way_geojson', lambda: process.build_way_tiles_geojson(database, geojson))
         if report['hill_count']:
             temporary = attempt / 'tile-tmp'
             temporary.mkdir()
-            command = [versions['tippecanoe_path'], '-o', str(attempt / 'gradients.pmtiles'),
-                       '-Z10', '-z16', '--layer=gradients', f'--temporary-directory={temporary}', str(geojson)]
+            command = [
+                versions['tippecanoe_path'],
+                '-o',
+                str(attempt / 'gradients.pmtiles'),
+                '-Z10',
+                '-z16',
+                '--layer=gradients',
+                f'--temporary-directory={temporary}',
+                str(geojson),
+            ]
             report['tile_command'] = command
-            stage('pmtiles', lambda: subprocess.run(command, check=True,
-                                                    env={**os.environ, 'TIPPECANOE_MAX_THREADS': '1'}))
+            stage(
+                'pmtiles',
+                lambda: subprocess.run(command, check=True, env={**os.environ, 'TIPPECANOE_MAX_THREADS': '1'}),
+            )
             report['tile_status'] = 'completed'
         else:
             report['tile_status'] = 'empty'
-        report['artifacts'] = hash_artifacts(attempt, ['climbs.db', 'gradients-ways.geojson'] +
-                                            (['gradients.pmtiles'] if report['hill_count'] else []))
+        report['artifacts'] = hash_artifacts(
+            attempt, ['climbs.db', 'gradients-ways.geojson'] + (['gradients.pmtiles'] if report['hill_count'] else [])
+        )
         report['status'] = 'completed'
         report['checks'] = stage('validation', lambda: validate_attempt(attempt, report))
         report['stage'] = 'completed'
@@ -463,20 +555,34 @@ def run_manifest(path):
             report = None
             observations = {}
             try:
-                code, rss = _run_child(command, attempt, lock.fileno(),
-                                       min_free_disk_gib=config['min_free_disk_gib'],
-                                       max_rss_gib=config['max_rss_gib'], observations=observations)
+                code, rss = _run_child(
+                    command,
+                    attempt,
+                    lock.fileno(),
+                    min_free_disk_gib=config['min_free_disk_gib'],
+                    max_rss_gib=config['max_rss_gib'],
+                    observations=observations,
+                )
                 report = _worker_report(attempt)
-                report.update(observations, exit_code=code, peak_rss_bytes=max(rss, report.get('tools_peak_rss_bytes', 0)))
+                report.update(
+                    observations, exit_code=code, peak_rss_bytes=max(rss, report.get('tools_peak_rss_bytes', 0))
+                )
                 if code or observations.get('stop_reason') or report.get('status') != 'completed':
-                    raise RuntimeError(f'{identifier} failed at {report.get("stage")} ({observations.get("stop_reason")}); see {attempt / "build.log"}')
-                if (report.get('fingerprint') != fingerprint
-                        or fingerprint_region(config, region, tool_versions()) != fingerprint):
+                    raise RuntimeError(
+                        f'{identifier} failed at {report.get("stage")} ({observations.get("stop_reason")}); '
+                        f'see {attempt / "build.log"}'
+                    )
+                if (
+                    report.get('fingerprint') != fingerprint
+                    or fingerprint_region(config, region, tool_versions()) != fingerprint
+                ):
                     raise RuntimeError('Inputs, implementation or tools changed during build')
                 validate_attempt(attempt, report)
                 atomic_json(attempt / 'report.json', report)
-                atomic_json(region_dir / 'completed.json',
-                            {'attempt': str(attempt.relative_to(region_dir)), 'fingerprint': fingerprint})
+                atomic_json(
+                    region_dir / 'completed.json',
+                    {'attempt': str(attempt.relative_to(region_dir)), 'fingerprint': fingerprint},
+                )
                 result['regions'].append({'id': identifier, 'status': 'built', 'attempt': str(attempt)})
             except BaseException as error:
                 if report is None:

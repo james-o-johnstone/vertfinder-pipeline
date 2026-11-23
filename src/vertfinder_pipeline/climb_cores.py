@@ -1,6 +1,6 @@
-from bisect import bisect_left
 import heapq
 import math
+from bisect import bisect_left
 
 from . import process
 
@@ -8,8 +8,15 @@ from . import process
 def should_reverse(nodes, latitudes, longitudes, elevations):
     first, last = nodes[0], nodes[-1]
     reverse = (float(elevations[last]), float(longitudes[last]), float(latitudes[last])) < (
-        float(elevations[first]), float(longitudes[first]), float(latitudes[first]))
-    if elevations[first] == elevations[last] and longitudes[first] == longitudes[last] and latitudes[first] == latitudes[last]:
+        float(elevations[first]),
+        float(longitudes[first]),
+        float(latitudes[first]),
+    )
+    if (
+        elevations[first] == elevations[last]
+        and longitudes[first] == longitudes[last]
+        and latitudes[first] == latitudes[last]
+    ):
         coordinates = [(float(longitudes[n]), float(latitudes[n])) for n in nodes]
         reverse = tuple(coordinates[::-1]) < tuple(coordinates)
     return reverse
@@ -28,10 +35,12 @@ def _cores(way, latitudes, longitudes, elevations, min_grad):
     count = len(segments)
     if not count or round(distances[-1], 1) < process.CLIMB_MIN_DIST_M:
         return []
-    scores = [round(float(elevations[ordered[end]]) - float(elevations[ordered[0]]) - distance * min_grad / 100, 9)
-              for end, distance in zip(ends, distances)]
-    floor = process.CLIMB_MIN_GRAD - .005
-    potential = [gain - floor * distance for gain, distance in zip(absolute, distances)]
+    scores = [
+        round(float(elevations[ordered[end]]) - float(elevations[ordered[0]]) - distance * min_grad / 100, 9)
+        for end, distance in zip(ends, distances, strict=True)
+    ]
+    floor = process.CLIMB_MIN_GRAD - 0.005
+    potential = [gain - floor * distance for gain, distance in zip(absolute, distances, strict=True)]
 
     def original_interval(a, b):
         return (len(nodes) - 1 - ends[b], len(nodes) - 1 - ends[a]) if reverse else (ends[a], ends[b])
@@ -40,13 +49,13 @@ def _cores(way, latitudes, longitudes, elevations, min_grad):
         if round(distances[hi] - distances[lo], 1) < process.CLIMB_MIN_DIST_M:
             return None
         ranks = sorted(range(lo + 1, hi + 1), key=lambda b: (-scores[b], b))
-        suffix = potential[:hi + 1]
+        suffix = potential[: hi + 1]
         for index in range(hi - 1, lo - 1, -1):
             suffix[index] = max(suffix[index], suffix[index + 1])
         heap = []
 
         def push(a, rank):
-            minimum = bisect_left(distances, distances[a] + process.CLIMB_MIN_DIST_M - .0500001, a + 1, hi + 1)
+            minimum = bisect_left(distances, distances[a] + process.CLIMB_MIN_DIST_M - 0.0500001, a + 1, hi + 1)
             if minimum > hi or suffix[minimum] + 1e-7 < potential[a]:
                 return
             while rank < len(ranks):
@@ -54,8 +63,11 @@ def _cores(way, latitudes, longitudes, elevations, min_grad):
                 profit = round(scores[b] - scores[a], 9)
                 if profit <= 0:
                     return
-                if (b >= minimum and round(distances[b] - distances[a], 1) >= process.CLIMB_MIN_DIST_M
-                        and potential[b] + 1e-7 >= potential[a]):
+                if (
+                    b >= minimum
+                    and round(distances[b] - distances[a], 1) >= process.CLIMB_MIN_DIST_M
+                    and potential[b] + 1e-7 >= potential[a]
+                ):
                     heapq.heappush(heap, (-profit, a, b, rank))
                     return
                 rank += 1
