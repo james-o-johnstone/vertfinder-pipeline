@@ -11,9 +11,9 @@ uv run snakemake --cores 4 --configfile config/config.yaml
 ```
 
 Run it from the directory that should hold `results/` and `resources/` (usually the checkout).
-`config/config.yaml` is a runnable example for a local Bristol extract at `data/bristol.osm.pbf`.
+`config/config.yaml` builds the United Kingdom from a pinned Geofabrik extract.
 Add `--dry-run` to see what would run and why, and target a single file (for example
-`results/regions/bristol/report.json`) to build only part of the graph.
+`results/regions/united-kingdom/report.json`) to build only part of the graph.
 
 ## Config
 

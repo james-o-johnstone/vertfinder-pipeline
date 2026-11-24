@@ -3,9 +3,12 @@ elevation_cache: resources/elevation
 min_free_disk_gib: 30
 max_rss_gib: 6
 sources:
-  bristol-local:
-    path: data/bristol.osm.pbf
+  united-kingdom:
+    url: https://download.geofabrik.de/europe/united-kingdom/united-kingdom-261101.osm.pbf
+    bytes: 2280068869
+    md5: 4f4f70905c533e697f73dc14f3a5272a
 groups:
-  bristol:
-    sources: [bristol-local]
+  united-kingdom:
+    sources: [united-kingdom]
+    snapshot: "2026-11-01T21:21:36Z"
 places: true

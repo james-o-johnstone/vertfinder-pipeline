@@ -4,7 +4,7 @@ Vertfinder climb processor
 Finds running climbs in an OSM extract and writes them to climbs.db, then builds
 per-way map tiles from that database.
 
-    vertfinder-pipeline process --osm-file bristol-latest.osm.pbf --output-dir build
+    vertfinder-pipeline process --osm-file extract.osm.pbf --output-dir build
     vertfinder-pipeline tiles --output-dir build
     tippecanoe -o build/gradients.pmtiles -Z10 -z16 --layer=gradients build/gradients-ways.geojson
 

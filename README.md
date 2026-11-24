@@ -44,8 +44,8 @@ npm ci
 Download an extract, for example from [Geofabrik](https://download.geofabrik.de/), then:
 
 ```bash
-uv run vertfinder-pipeline process --osm-file bristol-latest.osm.pbf --output-dir build
-uv run vertfinder-pipeline places --db build/climbs.db --osm-file bristol-latest.osm.pbf
+uv run vertfinder-pipeline process --osm-file extract.osm.pbf --output-dir build
+uv run vertfinder-pipeline places --db build/climbs.db --osm-file extract.osm.pbf
 uv run vertfinder-pipeline tiles --output-dir build
 tippecanoe -o build/gradients.pmtiles -Z10 -z16 --layer=gradients build/gradients-ways.geojson
 ```

@@ -72,7 +72,6 @@ class WorkflowConfigTest(unittest.TestCase):
             self.assertIn(fragment, result.stdout + result.stderr)
 
     def test_example_config_dry_runs(self):
-        (self.root / 'data' / 'bristol.osm.pbf').write_bytes(b'')
         result = self.dry_run((ROOT / 'config' / 'config.yaml').read_text())
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('all', jobs(result.stdout))
@@ -80,10 +79,9 @@ class WorkflowConfigTest(unittest.TestCase):
     def test_given_config_is_not_merged_with_example_config(self):
         (self.root / 'config').mkdir()
         (self.root / 'config' / 'config.yaml').write_text((ROOT / 'config' / 'config.yaml').read_text())
-        (self.root / 'data' / 'bristol.osm.pbf').write_bytes(b'')
         result = self.dry_run(self.config())
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn('bristol', result.stdout)
+        self.assertNotIn('united-kingdom', result.stdout)
 
     def test_schema_rejects_unknown_field(self):
         self.assert_rejected({**self.config(), 'typo': 1}, 'typo')
