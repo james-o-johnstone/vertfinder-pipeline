@@ -162,6 +162,19 @@ class OsmExtractTest(unittest.TestCase):
             self.prepare()
         self.assertFalse(self.output.exists())
 
+    def test_invalid_feature_collection_member_is_rejected(self):
+        bowtie = {'type': 'Polygon', 'coordinates': [[[-1, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]]}
+        self.coverage = {
+            'type': 'FeatureCollection',
+            'features': [
+                {'type': 'Feature', 'properties': {}, 'geometry': rectangle(-1, -1, 1, 1)},
+                {'type': 'Feature', 'properties': {}, 'geometry': bowtie},
+            ],
+        }
+        with self.assertRaisesRegex(ValueError, 'valid polygon'):
+            self.prepare()
+        self.assertFalse(self.output.exists())
+
     def test_feature_collection_coverage_unions_its_features(self):
         self.coverage = {
             'type': 'FeatureCollection',

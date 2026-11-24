@@ -65,8 +65,14 @@ def _way_content(way: Any, with_coordinates: bool) -> WayContent:
 
 def _coverage_shape(value: JsonObject) -> BaseGeometry:
     if value['type'] == 'FeatureCollection':
-        return shapely.union_all([_coverage_shape(feature) for feature in value['features']])
-    return shape(value['geometry'] if value['type'] == 'Feature' else value)
+        parts = [shape(feature['geometry']) for feature in value['features']]
+    else:
+        parts = [shape(value['geometry'] if value['type'] == 'Feature' else value)]
+    if not parts or not all(
+        part.is_valid and not part.is_empty and part.geom_type in ('Polygon', 'MultiPolygon') for part in parts
+    ):
+        raise ValueError('Nonempty valid polygon coverage is required')
+    return shapely.union_all(parts)
 
 
 def _copies(group: Sequence[Any]) -> list[Any]:
@@ -238,10 +244,6 @@ def prepare_osm_extract(
         raise ValueError('Output must be an unaliased regular file')
     output.parent.mkdir(parents=True, exist_ok=True)
     product = None if all_highways else _coverage_shape(recipe.coverage)
-    if product is not None and (
-        not product.is_valid or product.is_empty or product.geom_type not in ('Polygon', 'MultiPolygon')
-    ):
-        raise ValueError('Nonempty valid polygon coverage is required')
     timestamps = {osm_timestamp_or_none(source) for source in recipe.sources}
     if len(timestamps) != 1:
         raise ValueError('Source OSM timestamp mismatch')
