@@ -1,3 +1,5 @@
+"""Read, write and merge the provenance stored in a climbs.db: elevation sources and climb-core model."""
+
 import json
 import sqlite3
 from collections.abc import Iterable

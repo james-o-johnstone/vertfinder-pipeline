@@ -1,3 +1,5 @@
+"""Sample node heights into their own file and write climbs.db from a disk-backed graph, one chain at a time."""
+
 import array
 import math
 import sqlite3

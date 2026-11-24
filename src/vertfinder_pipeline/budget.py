@@ -1,3 +1,5 @@
+"""Run one workflow stage as a child process group, stopped if its RSS or free disk crosses the limits."""
+
 import argparse
 import signal
 import sys

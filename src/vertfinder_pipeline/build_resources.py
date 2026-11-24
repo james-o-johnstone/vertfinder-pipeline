@@ -1,3 +1,5 @@
+"""Process-group resource monitor: samples a child group's RSS and free disk and terminates it on a breach."""
+
 import math
 import os
 import shutil

@@ -1,4 +1,4 @@
-"""The source checkout and external tools that regional builds depend on and record in their reports."""
+"""Locate external tools (Node.js, tippecanoe, the pmtiles package) and record their versions for reports."""
 
 import functools
 import importlib.metadata

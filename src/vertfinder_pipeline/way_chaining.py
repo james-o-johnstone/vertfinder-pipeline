@@ -1,3 +1,5 @@
+"""Join OSM ways into continuous routes through shared nodes, keeping source sections and stopping at forks."""
+
 import array
 import itertools
 import operator

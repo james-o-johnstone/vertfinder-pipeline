@@ -1,3 +1,5 @@
+"""Download pinned OSM extracts with resumable, size- and MD5-verified transfers, and read PBF header timestamps."""
+
 import hashlib
 import re
 import shutil

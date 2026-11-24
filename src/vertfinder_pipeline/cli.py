@@ -1,3 +1,5 @@
+"""The vertfinder-pipeline command line: process, tiles, places, download-elevation and prepare-extract."""
+
 import argparse
 import json
 import logging

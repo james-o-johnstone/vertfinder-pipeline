@@ -1,3 +1,5 @@
+"""Join ways into continuous routes on disk, inside a GraphStore, so country-sized graphs fit in little RAM."""
+
 import array
 import itertools
 import json

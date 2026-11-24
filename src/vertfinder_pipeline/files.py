@@ -1,3 +1,5 @@
+"""Shared file helpers: strict JSON reading, atomic JSON writes, hashing, output aliasing and disk checks."""
+
 import hashlib
 import json
 import os

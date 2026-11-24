@@ -1,3 +1,5 @@
+"""Entry points for each workflow stage, called by the Snakemake rules as python -m vertfinder_pipeline.stages."""
+
 import argparse
 import os
 import shutil

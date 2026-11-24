@@ -1,3 +1,5 @@
+"""Build options recorded in reports: climb thresholds, sampling, tiling and batch sizes per elevation source."""
+
 from . import process
 from .models import JsonObject
 

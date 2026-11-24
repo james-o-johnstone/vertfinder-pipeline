@@ -1,3 +1,5 @@
+"""Ownership audit: prove no running-eligible way or node is shared between workflow groups."""
+
 import re
 import sqlite3
 import sys

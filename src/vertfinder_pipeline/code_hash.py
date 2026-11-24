@@ -1,3 +1,5 @@
+"""Per-stage code hashes: import closure, data files, lockfile and tools, used as Snakemake rerun params."""
+
 import ast
 import hashlib
 import sys

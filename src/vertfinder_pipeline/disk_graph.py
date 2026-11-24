@@ -1,3 +1,5 @@
+"""SQLite-backed graph store: eligible ways and node coordinates extracted from OSM, with heights attached read-only."""
+
 import array
 import json
 import shutil

@@ -1,3 +1,5 @@
+"""Whole-way OSM extracts for a coverage polygon, and raw highway merges of overlapping sources."""
+
 import functools
 import sys
 import tempfile

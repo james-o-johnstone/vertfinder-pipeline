@@ -1,3 +1,5 @@
+"""Select the steep core of each climb candidate and trim its flat approaches."""
+
 import heapq
 import math
 from bisect import bisect_left

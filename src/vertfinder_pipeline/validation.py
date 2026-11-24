@@ -1,3 +1,5 @@
+"""Small value checks shared by inputs: required fields, finite numbers and coverage GeoJSON shape."""
+
 import math
 from typing import cast
 

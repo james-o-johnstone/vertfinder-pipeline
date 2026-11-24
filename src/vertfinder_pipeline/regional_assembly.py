@@ -1,3 +1,5 @@
+"""Merge regional climbs.db files into one, rejecting conflicting IDs and edges shared across regions."""
+
 import itertools
 import json
 import sqlite3

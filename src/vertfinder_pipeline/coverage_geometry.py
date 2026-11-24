@@ -1,3 +1,5 @@
+"""Coverage polygons from GeoJSON or Osmosis .poly files, with buffering for whole-way extracts."""
+
 import json
 from typing import Any, Self
 

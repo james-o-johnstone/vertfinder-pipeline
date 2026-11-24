@@ -1,3 +1,5 @@
+"""Validate built climb databases, way GeoJSON and PMTiles, and hash artifacts for reports."""
+
 import hashlib
 import json
 import sqlite3

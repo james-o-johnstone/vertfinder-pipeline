@@ -1,3 +1,5 @@
+"""Copernicus GLO-30 tile download, validation, caching and bilinear sampling at OSM nodes."""
+
 import hashlib
 import logging
 import math
