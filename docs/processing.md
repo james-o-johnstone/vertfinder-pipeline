@@ -23,8 +23,9 @@ uv run vertfinder-pipeline process --osm-file INPUT --output-dir OUTPUT --elevat
 ```
 
 The selected source and valid-sample coverage are printed during processing.
-The processor builds a new `OUTPUT/climbs.db` beside the old one and replaces it only on
-success. Use the [workflow](workflow.md) for large areas: it runs disk-backed,
+The processor uses the same on-disk road graph stages as the workflow, with scratch files in
+a temporary directory inside `OUTPUT`. It builds a new `OUTPUT/climbs.db` beside the old one
+and replaces it only on success. Use the [workflow](workflow.md) for large areas: it runs
 resource-monitored builds per group and combines them.
 
 ## Climb shape
