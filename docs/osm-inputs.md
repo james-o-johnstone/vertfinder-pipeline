@@ -13,7 +13,8 @@ uv run vertfinder-pipeline prepare-extract \
   --expected-timestamp 2026-10-14T20:21:12Z
 ```
 
-Coverage is one nonempty Polygon/MultiPolygon or a Feature containing one. Inputs
+Coverage is one nonempty valid Polygon/MultiPolygon, a Feature containing one, or a
+FeatureCollection of such Features, which are unioned. Inputs
 must be sorted snapshot PBFs, with complete highway-node references and the same
 replication timestamp (or none at all). The optional expected timestamp pins that value,
 and the output carries the inputs' timestamp in its header.
