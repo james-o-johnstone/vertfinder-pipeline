@@ -65,6 +65,7 @@ class ElevationSourceDispatchTest(unittest.TestCase):
         ):
             process.run_process(osm, self.root / 'out', elevation_cache=self.cache)
         self.assertIn('viewfinder', log.getvalue())
+        self.assertIn('2 / 2 nodes have valid elevation', log.getvalue())
         self.assertTrue((self.root / 'out' / 'climbs.db').exists())
 
 

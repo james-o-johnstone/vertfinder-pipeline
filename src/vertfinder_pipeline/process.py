@@ -638,7 +638,10 @@ def run_process(
                 extract_graph(osm_file, store, bbox=bbox)
                 build_chains(store)
                 print(f'Sampling {elevation_source} elevations; cache: {elevation_cache}')
-                sample_graph_elevations(store, heights, elevation_cache, elevation_source=elevation_source)
+                sampled = sample_graph_elevations(store, heights, elevation_cache, elevation_source=elevation_source)
+                valid, total = sampled['valid_elevation_nodes'], sampled['sampled_elevation_nodes']
+                share = 100 * valid / total if total else 0
+                print(f'    {valid:,} / {total:,} nodes have valid elevation ({share:.1f}%)')
             print('Computing gradients …')
             with GraphStore(graph, min_free_disk_gib=0, readonly=True, heights=heights) as store:
                 result = write_graph_climbs(
