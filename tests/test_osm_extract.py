@@ -5,8 +5,7 @@ from unittest.mock import patch
 
 import osmium
 
-from tests.osm_fixtures import Collector
-from tests.test_coverage_geometry import rectangle
+from tests.osm_fixtures import Collector, rectangle
 from vertfinder_pipeline import files, osm_extract
 from vertfinder_pipeline.osm_acquisition import osm_timestamp_or_none
 
@@ -156,3 +155,31 @@ class OsmExtractTest(unittest.TestCase):
                 self.prepare()
         self.assertTrue(changed)
         self.assertFalse(self.output.exists())
+
+    def test_self_intersecting_coverage_is_rejected(self):
+        self.coverage = {'type': 'Polygon', 'coordinates': [[[-1, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]]}
+        with self.assertRaisesRegex(ValueError, 'valid polygon'):
+            self.prepare()
+        self.assertFalse(self.output.exists())
+
+    def test_feature_collection_coverage_unions_its_features(self):
+        self.coverage = {
+            'type': 'FeatureCollection',
+            'features': [
+                {'type': 'Feature', 'properties': {}, 'geometry': rectangle(-1, -1, -0.5, 1)},
+                {'type': 'Feature', 'properties': {}, 'geometry': rectangle(0.5, 0.5, 2.5, 2.5)},
+            ],
+        }
+        self.prepare()
+        data = Collector()
+        data.apply_file(self.output)
+        self.assertEqual(set(data.ways), {101, 103})
+
+    def test_context_buffer_adds_nearby_ways(self):
+        self.coverage = rectangle(-1, -1, 0.9, 0.9)
+        osm_extract.prepare_osm_extract(
+            [self.source], self.output, self.coverage, context_degrees=0.2, min_free_disk_gib=0
+        )
+        data = Collector()
+        data.apply_file(self.output)
+        self.assertEqual(set(data.ways), {101, 102, 103})

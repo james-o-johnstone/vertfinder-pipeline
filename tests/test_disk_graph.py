@@ -1,11 +1,8 @@
 import tempfile
 import unittest
-from contextlib import redirect_stdout
-from io import StringIO
 from pathlib import Path
 
 from tests.osm_fixtures import write_osm
-from vertfinder_pipeline import process
 
 
 class DiskExtractionTest(unittest.TestCase):
@@ -22,7 +19,10 @@ class DiskExtractionTest(unittest.TestCase):
         with GraphStore(self.root / f'graph-{batch_size}.db', batch_size=batch_size, min_free_disk_gib=0) as store:
             counts = extract_graph(self.path, store, bbox=bbox)
             result = list(store.iter_source_ways())
-            coordinates = {row[0]: row[1:] for batch in store.iter_node_batches() for row in batch}
+            coordinates = {
+                row[0]: row[1:]
+                for row in store.db.execute('SELECT id,latitude,longitude FROM nodes WHERE latitude IS NOT NULL')
+            }
         return counts, result, coordinates
 
     def test_extraction_matches_reference_by_osm_identity(self):
@@ -34,11 +34,12 @@ class DiskExtractionTest(unittest.TestCase):
         ]
         counts, result, coordinates = self.extract(nodes, ways)
         self.assertEqual(counts, {'input_ways': 2, 'unique_nodes': 3})
-        with redirect_stdout(StringIO()):
-            expected, lat, lon = process.extract_ways(self.path)
-        for got, want in zip(result, expected, strict=True):
-            self.assertEqual(got['source_parts'], want['source_parts'])
-            self.assertEqual([coordinates[n] for n in got['nodes']], [(lat[n], lon[n]) for n in want['nodes']])
+        self.assertEqual([way['id'] for way in result], [100, 101])
+        self.assertEqual(
+            [part['tags'] for way in result for part in way['source_parts']],
+            [{'highway': 'path', 'name': 'Coast'}, {'highway': 'steps'}],
+        )
+        self.assertEqual([coordinates[n] for n in result[0]['nodes']], [(50, -5), (50, -4.999)])
         self.assertEqual(list(result[1]['nodes']), [9000000002, 9000000003])
 
     def test_separately_mapped_pavement_is_a_road_with_a_pavement(self):

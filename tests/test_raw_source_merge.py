@@ -3,8 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.osm_fixtures import Collector
-from tests.test_coverage_geometry import rectangle
+from tests.osm_fixtures import Collector, rectangle
 from tests.test_osm_extract import TIMESTAMP, write_pbf
 from vertfinder_pipeline import osm_extract
 

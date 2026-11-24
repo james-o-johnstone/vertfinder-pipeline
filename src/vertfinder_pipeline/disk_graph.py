@@ -13,6 +13,7 @@ import osmium
 
 from . import process
 from .models import Bounds, Way
+from .options import BUILD_OPTIONS
 
 type NodeCoordinates = tuple[float, float, float | None]
 
@@ -47,7 +48,7 @@ class GraphStore(AbstractContextManager['GraphStore', None]):
             self.db = sqlite3.connect(f'{self.path.resolve().as_uri()}?mode=ro', uri=True)
         else:
             self.db = sqlite3.connect(self.path)
-        self.db.execute('PRAGMA cache_size=-32768')
+        self.db.execute(f'PRAGMA cache_size=-{BUILD_OPTIONS["sqlite_cache_kib"]}')
         self.db.execute('PRAGMA temp_store=FILE')
         self.db.execute('PRAGMA mmap_size=0')
         if not readonly:
@@ -145,11 +146,6 @@ class GraphStore(AbstractContextManager['GraphStore', None]):
                     for lo, hi, slo, shi in ranges
                 ],
             }
-
-    def iter_node_batches(self) -> Iterator[list[tuple[int, float, float]]]:
-        cursor = self.db.execute('SELECT id,latitude,longitude FROM nodes WHERE latitude IS NOT NULL ORDER BY id')
-        while batch := cursor.fetchmany(self.batch_size):
-            yield batch
 
 
 def extract_graph(osm_file: str | Path, store: GraphStore, *, bbox: Bounds | None = None) -> dict[str, int]:

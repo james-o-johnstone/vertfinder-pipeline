@@ -9,10 +9,11 @@ from pathlib import Path
 from typing import Any
 
 import osmium
-from shapely.geometry import LineString, Point
+import shapely
+from shapely.geometry import LineString, Point, shape
+from shapely.geometry.base import BaseGeometry
 from shapely.prepared import PreparedGeometry, prep
 
-from .coverage_geometry import Geometry
 from .files import (
     check_disk,
     hash_file,
@@ -60,6 +61,12 @@ def _way_content(way: Any, with_coordinates: bool) -> WayContent:
                 raise ValueError(f'Missing node reference {node.ref} in way {way.id}')
             coordinates.append((node.lon, node.lat))
     return (way.version, tuple(node.ref for node in way.nodes), dict(way.tags), coordinates)
+
+
+def _coverage_shape(value: JsonObject) -> BaseGeometry:
+    if value['type'] == 'FeatureCollection':
+        return shapely.union_all([_coverage_shape(feature) for feature in value['features']])
+    return shape(value['geometry'] if value['type'] == 'Feature' else value)
 
 
 def _copies(group: Sequence[Any]) -> list[Any]:
@@ -230,9 +237,11 @@ def prepare_osm_extract(
     if output.is_symlink() or (output.exists() and output.stat().st_nlink != 1):
         raise ValueError('Output must be an unaliased regular file')
     output.parent.mkdir(parents=True, exist_ok=True)
-    product = None if all_highways else Geometry(recipe.coverage)
-    if product is not None and (product.is_empty() or product.geometry.geom_type not in ('Polygon', 'MultiPolygon')):
-        raise ValueError('Nonempty polygon coverage is required')
+    product = None if all_highways else _coverage_shape(recipe.coverage)
+    if product is not None and (
+        not product.is_valid or product.is_empty or product.geom_type not in ('Polygon', 'MultiPolygon')
+    ):
+        raise ValueError('Nonempty valid polygon coverage is required')
     timestamps = {osm_timestamp_or_none(source) for source in recipe.sources}
     if len(timestamps) != 1:
         raise ValueError('Source OSM timestamp mismatch')
@@ -250,10 +259,10 @@ def prepare_osm_extract(
         scratch = Path(directory)
         context_shape: PreparedGeometry[Any] | None = None
         if product is not None:
-            context = product.buffer(recipe.context_degrees)
-            if context.geometry.bounds[0] < -180 or context.geometry.bounds[2] > 180:
+            context = product.buffer(recipe.context_degrees, quad_segs=8)
+            if context.bounds[0] < -180 or context.bounds[2] > 180:
                 raise ValueError('Dateline-crossing context is not supported')
-            context_shape = prep(context.geometry)
+            context_shape = prep(context)
         selected, references, duplicates = _select_ways(recipe, context_shape, scratch, pool, check)
         selected_count, reference_count = len(selected), len(references)
         temporary = scratch / 'prepared.osm.pbf'
