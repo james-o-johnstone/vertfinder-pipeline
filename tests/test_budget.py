@@ -72,6 +72,13 @@ class BudgetTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn('rss_limit', stderr.getvalue())
 
+    def test_disk_reserve_before_start_writes_reason_to_log(self):
+        arguments = self.arguments('raise SystemExit(0)')
+        arguments[arguments.index('--min-free-disk-gib') + 1] = '1e12'
+        with redirect_stderr(StringIO()):
+            self.assertEqual(budget.main(arguments), 1)
+        self.assertIn('disk_reserve', self.log.read_text())
+
     def test_sigterm_terminates_child_group(self):
         marker = self.root / 'pid'
         body = f'import os,time\nopen({str(marker)!r},"w").write(str(os.getpid()))\ntime.sleep(60)\n'

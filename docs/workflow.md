@@ -32,15 +32,15 @@ sources:
     url: https://download.geofabrik.de/europe/ireland-and-northern-ireland-261014.osm.pbf
     bytes: 300000000
     md5: 0123456789abcdef0123456789abcdef
-  bristol-local:
-    path: data/bristol.osm.pbf
+  rhone-alpes-local:
+    path: data/rhone-alpes.osm.pbf
 groups:
   uk-ireland:
     sources: [united-kingdom, ireland-and-northern-ireland]
     snapshot: "2026-10-14T20:21:12Z"
-  bristol:
-    sources: [bristol-local]
-    coverage: config/bristol.geojson
+  chamonix:
+    sources: [rhone-alpes-local]
+    coverage: config/chamonix.geojson
     context_degrees: 0.05
     elevation_source: copernicus
 ```
@@ -70,7 +70,9 @@ usual for Snakemake, not against the config file's directory.
 
 A group is the unit that gets built. Sources that share roads (neighbouring countries whose
 extracts overlap at the border) must be in the same group, or the same border road becomes
-different climbs in each build. A group is prepared in one of three ways:
+different climbs in each build. Groups must not overlap: a coverage group cut from an area
+that another group already builds in full fails the ownership audit. A group is prepared in one
+of three ways:
 
 - one source, no coverage: the source is used as it is;
 - several sources, no coverage: their highways are merged (`prepare-extract --all-highways`);

@@ -126,6 +126,7 @@ class AcquisitionTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'MD5'):
             self.acquire()
         self.assertFalse((self.output / 'fixture.osm.pbf').exists())
+        self.assertFalse((self.output / 'fixture.osm.pbf.partial').exists())
 
     def test_symlink_output_is_rejected_without_modifying_target(self):
         self.output.mkdir()

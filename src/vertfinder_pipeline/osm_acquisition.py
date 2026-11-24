@@ -26,13 +26,6 @@ def osm_timestamp_or_none(path: str | Path) -> str | None:
     return timestamp or None
 
 
-def osm_timestamp(path: str | Path) -> str:
-    timestamp = osm_timestamp_or_none(path)
-    if not timestamp:
-        raise ValueError('OSM header has no replication timestamp')
-    return timestamp
-
-
 def _source(source: Any) -> None:
     require_fields(source, {'url', 'bytes', 'md5'}, set(), 'acquisition source')
     if type(source['bytes']) is not int or source['bytes'] <= 0:
@@ -134,7 +127,12 @@ def acquire_source(
                 if attempt == 2:
                     raise
                 time.sleep(attempt + 1)
-        verified = _verify(partial, source)
+        try:
+            verified = _verify(partial, source)
+        except ValueError:
+            if partial.stat().st_size == source['bytes']:
+                partial.unlink()
+            raise
     finally:
         if owned_session:
             client.close()
