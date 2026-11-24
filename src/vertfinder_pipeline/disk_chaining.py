@@ -6,7 +6,6 @@ import json
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from functools import lru_cache
-from pathlib import Path
 
 import numpy as np
 
@@ -375,9 +374,3 @@ def iter_chains(store: GraphStore) -> Iterator[Way]:
             'highway': properties['highway'],
             'pavement': properties['pavement'],
         }
-
-
-def chain_ways_on_disk(ways: Iterable[Way], directory: str | Path, *, batch_size: int = 4096) -> list[Way]:
-    with GraphStore(Path(directory) / 'graph.sqlite', batch_size=batch_size, min_free_disk_gib=0) as store:
-        build_chains(store, ways)
-        return list(iter_chains(store))

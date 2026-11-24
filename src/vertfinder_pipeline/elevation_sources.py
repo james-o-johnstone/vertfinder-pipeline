@@ -314,19 +314,6 @@ class CopernicusSampler:
         return heights
 
 
-def lookup_copernicus_elevations(
-    node_lat: Floats, node_lon: Floats, cache_dir: str | Path = COPERNICUS_CACHE_DIR
-) -> Float32Array:
-    print(f'[elev] Copernicus {COPERNICUS_VERSION}; bilinear sampling; cache: {cache_dir}')
-    heights = CopernicusSampler(cache_dir).sample(node_lat, node_lon)
-    valid = int(np.isfinite(heights).sum())
-    print(
-        f'    {valid:,} / {len(heights):,} nodes have valid elevation '
-        f'({100 * valid / len(heights) if len(heights) else 0:.1f}%)'
-    )
-    return heights
-
-
 def make_sampler(source: str, cache_dir: str | Path, *, cache_bytes: int = 128 * 1024**2) -> CopernicusSampler:
     if source == 'copernicus':
         return CopernicusSampler(cache_dir, cache_bytes=cache_bytes)

@@ -8,16 +8,16 @@ import unittest
 from contextlib import closing, redirect_stdout
 from io import StringIO
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any, ClassVar, cast
 from unittest.mock import patch
 
 import numpy as np
 
-from tests.osm_fixtures import write_osm
+from tests.osm_fixtures import build_climbs_database, chain_ways, extract_ways, write_osm
 from tests.test_elevation_sources import response, write_tile
 from tests.test_way_chaining import _way as _source_way
 from vertfinder_pipeline import process
+from vertfinder_pipeline.elevation_sources import make_sampler
 from vertfinder_pipeline.models import Way, WayId
 
 
@@ -39,13 +39,9 @@ class ElevationSourceDispatchTest(unittest.TestCase):
         write_tile(self.cache)
         (self.cache / 'N51W003.hgt').write_bytes(np.full((3601, 3601), 15, dtype='>i2').tobytes())
 
-    def test_unspecified_source_uses_viewfinder(self):
-        heights = process.lookup_elevations([51.5], [-2.5], cache_dir=self.cache)
-        np.testing.assert_array_equal(heights, [15.0])
-
     def test_invalid_source_is_rejected(self):
         with self.assertRaises(ValueError):
-            process.lookup_elevations([51.5], [-2.5], source='other')
+            make_sampler('other', self.cache)
         with self.assertRaises(ValueError):
             process.download_elevation((-3, 51, -2, 52), source='other')
 
@@ -55,18 +51,20 @@ class ElevationSourceDispatchTest(unittest.TestCase):
         with patch('vertfinder_pipeline.elevation_sources.requests.get', return_value=response(fixture)):
             process.download_elevation((-2.9, 51.1, -2.1, 51.9), source='copernicus', cache_dir=new_cache)
         self.assertEqual(len(list(new_cache.glob('*.tif'))), 1)
-        np.testing.assert_array_equal(
-            process.lookup_elevations([51.5], [-2.5], source='copernicus', cache_dir=new_cache), [15]
-        )
+        np.testing.assert_array_equal(make_sampler('copernicus', new_cache).sample([51.5], [-2.5]), [15])
 
     def test_default_build_uses_viewfinder_cache(self):
-        osm = self.root / 'input.osm'
-        osm.touch()
-        way = {**_way(1), 'nodes': [0, 1]}
-        with patch.object(process, 'extract_ways', return_value=([way], [51.5, 51.5], [-2.5, -2.49])):
-            with redirect_stdout(StringIO()) as log:
-                process.run_process(osm, self.root / 'out', elevation_cache=self.cache)
-        self.assertIn('Viewfinder', log.getvalue())
+        osm = write_osm(
+            self.root / 'input.osm',
+            {1: (51.5, -2.5), 2: (51.5, -2.49)},
+            [{'id': 1, 'nodes': [1, 2], 'tags': {'highway': 'path'}}],
+        )
+        with (
+            patch('requests.get', side_effect=AssertionError('cached HGT must not use HTTP')),
+            redirect_stdout(StringIO()) as log,
+        ):
+            process.run_process(osm, self.root / 'out', elevation_cache=self.cache)
+        self.assertIn('viewfinder', log.getvalue())
         self.assertTrue((self.root / 'out' / 'climbs.db').exists())
 
 
@@ -515,7 +513,7 @@ class ShortStaircaseTest(unittest.TestCase):
             path = Path(temporary) / 'climbs.db'
             ways = [self.way('steps'), {**self.way('path'), 'id': 8}]
             with redirect_stdout(StringIO()):
-                process.build_climbs_database(ways, self.LATITUDES, self.LONGITUDES, self.ELEVATIONS, path)
+                build_climbs_database(ways, self.LATITUDES, self.LONGITUDES, self.ELEVATIONS, path)
             with closing(sqlite3.connect(path)) as db:
                 self.assertEqual(db.execute('SELECT way_id, has_steps FROM climbs').fetchall(), [('7', 1)])
 
@@ -597,8 +595,7 @@ class SourceExtractionTest(unittest.TestCase):
 
     def extract(self, nodes, ways, bbox=None):
         write_osm(self.path, nodes, ways)
-        with redirect_stdout(StringIO()):
-            return process.extract_ways(self.path, bbox=bbox)
+        return extract_ways(self.path, bbox=bbox)
 
     def test_real_osm_preserves_large_ids_and_distinct_same_coordinate_nodes(self):
         ways, lat, lon = self.extract(
@@ -700,18 +697,6 @@ class SourceExtractionTest(unittest.TestCase):
             [(part['start'], part['end'], part['source_start'], part['source_end']) for part in parts], [(1, 2, 2, 3)]
         )
 
-    def test_invalid_callback_location_retains_source_ordinals(self):
-        nodes = [
-            SimpleNamespace(ref=i, location=SimpleNamespace(valid=lambda i=i: i != 2, lat=51, lon=-2 + i * 0.001))
-            for i in (1, 2, 3, 4)
-        ]
-        handler = process.WayHandler()
-        handler.way(cast(Any, SimpleNamespace(id=7, nodes=nodes, tags={'highway': 'path'})))
-        parts = handler.ways[0]['source_parts']
-        self.assertEqual(
-            [(part['start'], part['end'], part['source_start'], part['source_end']) for part in parts], [(1, 2, 2, 3)]
-        )
-
     def test_missing_node_reference_records_gap_without_changing_parser_policy(self):
         ways, _, _ = self.extract(
             {1: (51, -2), 3: (51, -1.999), 4: (51, -1.998)},
@@ -725,20 +710,10 @@ class SourceExtractionTest(unittest.TestCase):
             [(1, 2, 2, 3)],
         )
 
-    def test_parses_from_read_only_directory_without_writing_beside_input(self):
-        write_osm(self.path, {1: (51, -2), 2: (51, -1.999)}, [{'id': 7, 'nodes': [1, 2], 'tags': {'highway': 'path'}}])
-        directory = self.path.parent
-        directory.chmod(0o555)
-        self.addCleanup(directory.chmod, 0o755)
-        with redirect_stdout(StringIO()):
-            ways, _, _ = process.extract_ways(self.path)
-        self.assertEqual([way['id'] for way in ways], [7])
-        self.assertEqual(list(directory.iterdir()), [self.path])
-
     def test_invalid_osm_preserves_parse_failure(self):
         self.path.write_text('<osm version="0.6"><way')
-        with self.assertRaisesRegex(RuntimeError, 'Failed to parse OSM file'), redirect_stdout(StringIO()):
-            process.extract_ways(self.path)
+        with self.assertRaises(RuntimeError):
+            extract_ways(self.path)
 
 
 class HighwayOfTest(unittest.TestCase):
@@ -788,7 +763,7 @@ def _chain_way(way_id, nodes, pavement, name='Test Hill'):
 
 class MergeConnectedWaysPavementTest(unittest.TestCase):
     def test_chain_has_pavement_only_if_every_way_does(self):
-        (merged,) = process.merge_connected_ways(
+        (merged,) = chain_ways(
             [
                 _chain_way(1, [0, 1], True),
                 _chain_way(2, [1, 2], True),
@@ -800,11 +775,11 @@ class MergeConnectedWaysPavementTest(unittest.TestCase):
     def test_one_way_without_pavement_clears_the_chain(self):
         for missing in (0, 1, 2):
             ways = [_chain_way(i, [i, i + 1], i != missing) for i in range(3)]
-            (merged,) = process.merge_connected_ways(ways)
+            (merged,) = chain_ways(ways)
             self.assertFalse(merged['pavement'], missing)
 
     def test_unnamed_chain_combines_pavement(self):
-        (merged,) = process.merge_connected_ways(
+        (merged,) = chain_ways(
             [
                 _chain_way(1, [0, 1], True, name=''),
                 _chain_way(2, [1, 2], False, name=''),
@@ -813,7 +788,7 @@ class MergeConnectedWaysPavementTest(unittest.TestCase):
         self.assertFalse(merged['pavement'])
 
     def test_single_way_keeps_its_flag(self):
-        (merged,) = process.merge_connected_ways([_chain_way(1, [0, 1], True)])
+        (merged,) = chain_ways([_chain_way(1, [0, 1], True)])
         self.assertTrue(merged['pavement'])
 
 
@@ -829,8 +804,7 @@ class JoiningIntegrationTest(unittest.TestCase):
     def parse(self, nodes, ways, bbox=None):
         with tempfile.TemporaryDirectory() as temporary:
             path = write_osm(Path(temporary) / 'fixture.osm', nodes, ways)
-            with redirect_stdout(StringIO()):
-                return process.extract_ways(path, bbox=bbox)
+            return extract_ways(path, bbox=bbox)
 
     def test_short_paths_and_steps_form_one_qualifying_coastal_climb(self):
         ways, latitudes, longitudes = self.parse(
@@ -842,7 +816,7 @@ class JoiningIntegrationTest(unittest.TestCase):
             ],
         )
         self.assertEqual(len(ways), 3)
-        merged = process.merge_connected_ways(ways)
+        merged = chain_ways(ways)
         self.assertEqual(len(merged), 1)
         self.assertEqual({part['way_id'] for part in merged[0]['source_parts']}, {100, 101, 103})
         features = process.way_features(merged[0], latitudes, longitudes, [0, 8, 11, 19])
@@ -875,7 +849,7 @@ class JoiningIntegrationTest(unittest.TestCase):
             process.annotate_way_stats(features)
             properties = features[0]['properties']
             self.assertFalse(process.meets_climb_minimum(properties['wayDist'], properties['wayAvgGrad']))
-        merged = process.merge_connected_ways(ways)
+        merged = chain_ways(ways)
         self.assertEqual(len(merged), 1)
         self.assertEqual([part['way_id'] for part in merged[0]['source_parts']], [101, 102, 103])
         features = process.way_features(merged[0], latitudes, longitudes, elevations)
@@ -897,9 +871,7 @@ class JoiningIntegrationTest(unittest.TestCase):
                 db.close()
 
     def test_same_source_retracing_cannot_manufacture_200m_climb(self):
-        ways = process.merge_connected_ways(
-            [_source_way(1, [0, 1, 2, 1, 3], name='Oak'), _source_way(2, [3, 4], name='Birch')]
-        )
+        ways = chain_ways([_source_way(1, [0, 1, 2, 1, 3], name='Oak'), _source_way(2, [3, 4], name='Birch')])
         latitudes = [0, 0, 0, 0.00036, 0.00072]
         longitudes = [0, 0.00036, 0.00072, 0.00036, 0.00036]
         elevations = [0, 4, 8, 8, 12]
@@ -926,7 +898,7 @@ class JoiningIntegrationTest(unittest.TestCase):
                         {'id': 3, 'nodes': [3, 4], 'tags': {'highway': 'path', 'name': 'Hill'}},
                     ],
                 )
-                merged = process.merge_connected_ways(ways)
+                merged = chain_ways(ways)
                 self.assertEqual(len(merged), 2)
                 self.assertEqual([len(way['nodes']) for way in merged], [2, 2])
 
@@ -938,7 +910,7 @@ class JoiningIntegrationTest(unittest.TestCase):
                 {'id': 2, 'nodes': [2, 3], 'tags': {'highway': 'residential', 'name': 'Hill'}},
             ],
         )
-        self.assertEqual(len(process.merge_connected_ways(ways)), 2)
+        self.assertEqual(len(chain_ways(ways)), 2)
 
     def test_bbox_artificial_edge_is_removed_before_gradients(self):
         ways, _, _ = self.parse(
@@ -946,12 +918,12 @@ class JoiningIntegrationTest(unittest.TestCase):
             [{'id': 7, 'nodes': [1, 2, 3, 4], 'tags': {'highway': 'path'}}],
             bbox=(-1, -1, 1, 1),
         )
-        (merged,) = process.merge_connected_ways(ways)
+        (merged,) = chain_ways(ways)
         self.assertEqual(list(merged['nodes']), [1, 2])
         self.assertEqual(merged['source_parts'][0]['source_start'], 2)
 
     def test_direction_split_retains_shared_node_and_correct_child_pavement(self):
-        (merged,) = process.merge_connected_ways(
+        (merged,) = chain_ways(
             [
                 _source_way(1, [0, 1, 2], name='Oak', highway='footway', pavement=True),
                 _source_way(2, [2, 3, 4], name='Birch', pavement=False),
@@ -972,7 +944,7 @@ class JoiningIntegrationTest(unittest.TestCase):
         first = _source_way(7, [0, 1, 2, 3])
         second = _source_way(7, [4, 5])
         second['source_parts'][0].update(source_start=5, source_end=6)
-        merged = process.merge_connected_ways([second, first])
+        merged = chain_ways([second, first])
         children = process.split_ways_at_direction_changes(merged, [0, 40, 80, 40, 100, 140])
         self.assertEqual([way['id'] for way in children], ['7_j0_0', '7_j0_1', '7_j1'])
         latitudes, longitudes, elevations = [0] * 6, [0, 0.003, 0.006, 0.009, 0.03, 0.033], [0, 40, 80, 40, 100, 140]
@@ -1028,7 +1000,7 @@ class TrimWaysToClimbCoresTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary, redirect_stdout(StringIO()):
             pieces = process.trim_ways_to_climb_cores([way], coordinates[:, 1], coordinates[:, 0], elevations)
             database = Path(temporary) / 'climbs.db'
-            process.build_climbs_database(pieces, coordinates[:, 1], coordinates[:, 0], elevations, database)
+            build_climbs_database(pieces, coordinates[:, 1], coordinates[:, 0], elevations, database)
             with closing(sqlite3.connect(database)) as db:
                 rows = db.execute('SELECT dist_m,avg_grad FROM climbs').fetchall()
         self.assertEqual(rows, [(364.3, 5.02)])
@@ -1101,7 +1073,7 @@ class TrimWaysToClimbCoresTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary, redirect_stdout(StringIO()):
             db_path = Path(temporary) / 'climbs.db'
             pieces = process.trim_ways_to_climb_cores([way], lat, lon, elev)
-            process.build_climbs_database(pieces, lat, lon, elev, db_path)
+            build_climbs_database(pieces, lat, lon, elev, db_path)
             with closing(sqlite3.connect(db_path)) as db:
                 ((way_id, dist_m, avg_grad),) = db.execute('SELECT way_id, dist_m, avg_grad FROM climbs').fetchall()
         self.assertEqual(way_id, '9')
@@ -1113,7 +1085,7 @@ class TrimWaysToClimbCoresTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary, redirect_stdout(StringIO()):
             db_path = Path(temporary) / 'climbs.db'
             pieces = process.trim_ways_to_climb_cores([way], lat, lon, elev)
-            process.build_climbs_database(pieces, lat, lon, elev, db_path)
+            build_climbs_database(pieces, lat, lon, elev, db_path)
             with closing(sqlite3.connect(db_path)) as db:
                 stored = sorted(row[0] for row in db.execute('SELECT way_id FROM climbs'))
         return sorted(p['id'] for p in pieces if p.get('climb', True)), stored

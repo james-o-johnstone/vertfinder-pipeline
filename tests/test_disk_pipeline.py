@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 from rasterio.transform import from_origin
 
+from tests.osm_fixtures import build_climbs_database, chain_ways
 from tests.test_elevation_sources import write_tile
 from tests.test_way_chaining import _way
 from vertfinder_pipeline import process
@@ -108,10 +109,10 @@ class DiskPipelineTest(unittest.TestCase):
         from vertfinder_pipeline.disk_pipeline import write_graph_climbs
 
         with redirect_stdout(StringIO()):
-            expected = process.split_ways_at_direction_changes(process.merge_connected_ways(ways), elevations)
+            expected = process.split_ways_at_direction_changes(chain_ways(ways), elevations)
             split_count = len(expected)
             expected = process.trim_ways_to_climb_cores(expected, lat, lon, elevations)
-            process.build_climbs_database(expected, lat, lon, elevations, self.root / 'reference.db')
+            build_climbs_database(expected, lat, lon, elevations, self.root / 'reference.db')
             graph, heights = self.root / 'graph.db', self.root / 'heights.sqlite'
             with GraphStore(graph, batch_size=1, min_free_disk_gib=0) as store:
                 store.db.executemany('INSERT INTO nodes VALUES (?,?,?)', ((i, lat[i], lon[i]) for i in range(len(lat))))
@@ -170,13 +171,13 @@ class DiskPipelineTest(unittest.TestCase):
 
     def test_elevation_batch_boundaries_preserve_seam_samples(self):
         from vertfinder_pipeline.disk_pipeline import sample_graph_elevations
-        from vertfinder_pipeline.elevation_sources import lookup_copernicus_elevations
+        from vertfinder_pipeline.elevation_sources import CopernicusSampler
 
         write_tile(self.root, lat=50, values=((7, 8), (9, 10)), transform=from_origin(-3.25, 51.25, 0.5, 0.5))
         write_tile(self.root, lon=-2, values=((40, 50), (60, 70)), transform=from_origin(-2.25, 52.25, 0.5, 0.5))
         write_tile(self.root, values=((70, 70), (70, 70)), transform=from_origin(-3.25, 52.25, 0.5, 0.5))
         lat, lon = [51.0, 51.5, 51.75], [-3.0, -2.1, -2.3]
-        expected = lookup_copernicus_elevations(lat, lon, self.root)
+        expected = CopernicusSampler(self.root).sample(lat, lon)
         for size in (1, 4096):
             graph, heights = self.root / f'graph-{size}.db', self.root / f'heights-{size}.sqlite'
             write_graph(graph, [(i, lat[i], lon[i]) for i in range(3)])

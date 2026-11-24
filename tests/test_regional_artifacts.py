@@ -9,6 +9,7 @@ from contextlib import closing, redirect_stdout
 from io import StringIO
 from pathlib import Path
 
+from tests.osm_fixtures import build_climbs_database
 from vertfinder_pipeline import process, regional_artifacts
 from vertfinder_pipeline.models import Way
 
@@ -24,7 +25,7 @@ class ArtifactFixture(unittest.TestCase):
         self.geojson = self.root / 'gradients-ways.geojson'
         way: Way = {'id': 17, 'nodes': [0, 1, 2], 'highway': 'path', 'name': 'Hill', 'pavement': False}
         with redirect_stdout(StringIO()):
-            process.build_climbs_database([way], [51, 51, 51], [-2, -1.995, -1.990], [0, 50, 100], self.database)
+            build_climbs_database([way], [51, 51, 51], [-2, -1.995, -1.990], [0, 50, 100], self.database)
             process.build_way_tiles_geojson(self.database, self.geojson)
 
     def execute(self, statement):
@@ -41,7 +42,7 @@ class ArtifactValidationTest(ArtifactFixture):
         database = self.root / 'stairs.db'
         way: Way = {'id': 18, 'nodes': [0, 1, 2, 3], 'highway': 'steps', 'name': '', 'pavement': False}
         with redirect_stdout(StringIO()):
-            process.build_climbs_database(
+            build_climbs_database(
                 [way], [51.44, 51.440195, 51.44039, 51.440585], [-2.58] * 4, [0, 10, 20, 30], database
             )
         self.assertEqual(regional_artifacts.validate_database(database)['hill_count'], 1)

@@ -6,6 +6,7 @@ from contextlib import closing, redirect_stdout
 from io import StringIO
 from pathlib import Path
 
+from tests.osm_fixtures import build_climbs_database
 from vertfinder_pipeline import process, regional_assembly
 from vertfinder_pipeline.models import Way
 
@@ -37,7 +38,7 @@ class AssemblyFixture(unittest.TestCase):
                 }
             )
         with redirect_stdout(StringIO()):
-            process.build_climbs_database(ways, latitudes, longitudes, elevations, path)
+            build_climbs_database(ways, latitudes, longitudes, elevations, path)
         return {'id': name, 'database': str(path)}
 
     def rows(self, path):

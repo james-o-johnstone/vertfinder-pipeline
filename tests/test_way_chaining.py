@@ -3,7 +3,7 @@ import copy
 import itertools
 import unittest
 
-from vertfinder_pipeline.way_chaining import chain_ways as chain_ways
+from tests.osm_fixtures import chain_ways as chain_ways
 from vertfinder_pipeline.way_chaining import slice_source_parts
 
 
