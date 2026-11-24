@@ -54,6 +54,7 @@ Elevation tiles are downloaded on demand into `viewfinder_tiles/`. The default s
 is Viewfinder Panoramas 1″; use `--elevation-source copernicus` for Copernicus DEM
 GLO-30. Missing coverage fails rather than falling back silently. Run
 `uv run vertfinder-pipeline --help` for every command, and `COMMAND --help` for its options.
+Add `--debug` before the command to print a full traceback when a command fails.
 
 For countries or several regions, describe the sources and groups in a YAML config and run
 the [Snakemake workflow](docs/workflow.md). It downloads pinned extracts, builds each group on

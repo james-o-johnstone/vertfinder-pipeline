@@ -196,6 +196,8 @@ def merge(regions: Sequence[JsonObject], output: Path, staging: Path) -> JsonObj
 def places(merged: Path, output: Path, osm_files: Sequence[Path]) -> JsonObject:
     def run() -> JsonObject:
         shutil.copyfile(merged, output)
+        if not osm_files:
+            return {'places': 'skipped'}
         from .places import annotate_places
 
         climbs, placed = annotate_places(output, osm_files)
@@ -371,7 +373,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = command('places', lambda a: places(a.merged, a.output, a.osm_file))
     sub.add_argument('--merged', type=Path, required=True)
     sub.add_argument('--output', type=Path, required=True)
-    sub.add_argument('--osm-file', type=Path, action='append', required=True)
+    sub.add_argument('--osm-file', type=Path, action='append', default=[])
 
     sub = command(
         'report',

@@ -27,12 +27,13 @@ rule merge:
 rule places:
     input:
         merged=f"{COMBINED}/merged.db",
-        osm=raw_sources(),
+        osm=raw_sources() if config["places"] else [],
     output:
         database=f"{COMBINED}/climbs.db",
         record=f"{COMBINED}/stages/places.json",
     params:
         osm=lambda w, input: " ".join(f"--osm-file {shlex.quote(path)}" for path in input.osm),
+        places=config["places"],
         code=CODE["places"],
     log:
         "results/logs/combined/places.log",

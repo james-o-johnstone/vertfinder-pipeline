@@ -174,6 +174,12 @@ class StagesTest(unittest.TestCase):
             self.assertEqual(db.execute('SELECT count(*) FROM climb_places').fetchone()[0], 1)
         self.assertEqual(json.loads((self.root / 'p.json').read_text())['placed'], 1)
 
+    def test_places_without_osm_files_only_copies(self):
+        directory, _ = self.region('plain', write_region(self.root / 'plain.osm.pbf'))
+        output = self.root / 'plain-out.db'
+        run('places', '--merged', directory / 'climbs.db', '--output', output, '--record', self.root / 'p.json')
+        self.assertEqual(hash_file(output), hash_file(directory / 'climbs.db'))
+
     def test_merge_and_report_keep_deploy_contract(self):
         first_source = write_region(self.root / 'first.osm.pbf')
         second_source = write_region(self.root / 'second.osm.pbf', offset=10)
