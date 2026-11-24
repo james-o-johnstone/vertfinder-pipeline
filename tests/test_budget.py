@@ -71,6 +71,7 @@ class BudgetTest(unittest.TestCase):
             code = budget.main(self.arguments(body, max_rss_gib=0.0625))
         self.assertEqual(code, 1)
         self.assertIn('rss_limit', stderr.getvalue())
+        self.assertIn('Stage stopped: rss_limit', self.log.read_text())
 
     def test_disk_reserve_before_start_writes_reason_to_log(self):
         arguments = self.arguments('raise SystemExit(0)')

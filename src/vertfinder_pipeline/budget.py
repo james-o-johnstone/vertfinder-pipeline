@@ -56,6 +56,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if observations['stop_reason']:
         if not args.log.exists():
             args.log.write_text(f'Stage not started: {observations["stop_reason"]}\n')
+        else:
+            with args.log.open('a') as log:
+                log.write(f'Stage stopped: {observations["stop_reason"]}\n')
         print(f'Stage stopped: {observations["stop_reason"]}; see {args.log}', file=sys.stderr)
         return 1
     if observations['exit_code'] == 0 and args.record.is_file():
