@@ -104,6 +104,28 @@ Names use `name:en` where present, so Welsh and non-UK places read in English.
 Vertfinder shows these as each climb's `place` and names unnamed climbs from them, e.g. "Footpath in
 Leigh Woods".
 
+## City hubs
+
+`vertfinder-pipeline hubs` writes the tables behind Vertfinder's "Hills to run in {city}" pages
+into a database that already has `climb_places`. Pass the same extracts as `places`; rerunning
+replaces the tables.
+
+- **Candidates:** `place` nodes tagged city, town, suburb or borough with a name that has a Latin
+  slug. Cities always qualify, towns need 50,000 people and suburbs or boroughs 150,000. A missing
+  `population` falls back to the node's Wikidata population, cached in `--wikidata-cache` so
+  reruns don't query Wikidata again.
+- **Climbs:** within 10 km of a city or 6 km of anything else; excluding `service`, `road` and
+  `sidewalk` ways and busy roads (motorway to secondary) without a pavement; at least 15 m gain
+  and at most 25%. A hub needs 20 such climbs.
+- **Sections:** trail (footway, path, track, bridleway, cycleway, steps), pavement or road. Each
+  section with at least 3 climbs keeps its top 5 by hardness, gain² ÷ distance.
+- **Duplicates:** places are taken largest first. A place is skipped when one with the same slug
+  within 3 km is already a hub, or when its picks overlap an existing hub's by half or more.
+  Slugs that still clash get the extract name, then the OSM node ID, appended.
+
+`hubs` has one row per hub (with its biggest climb by gain), `hub_climbs` the ranked picks per
+section and `hub_facts` the climb count per section plus the top 5 localities, areas and routes.
+
 ## Outputs
 
 `climbs.db` holds one `climbs` row per climb (distance, bucketed average gradient,

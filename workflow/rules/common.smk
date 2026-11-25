@@ -86,7 +86,7 @@ CODE = {
     "way_geojson": code(["process"]),
     "pmtiles": code([], tools=["tippecanoe"]),
     "merge": code(["regional_assembly"]),
-    "places": code(["places"]),
+    "places": code(["places", "hubs"]),
     "report": code(
         ["regional_artifacts", "toolchain", "options"],
         data_files=["validate_pmtiles.mjs"],

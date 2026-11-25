@@ -1,4 +1,4 @@
-"""The vertfinder-pipeline command line: process, tiles, places, download-elevation and prepare-extract."""
+"""The vertfinder-pipeline command line: process, tiles, places, hubs, download-elevation and prepare-extract."""
 
 import argparse
 import json
@@ -52,6 +52,18 @@ def _places(args: argparse.Namespace) -> None:
     print(f'Annotating {args.db} with places …')
     total, placed = annotate_places(args.db, args.osm_file)
     print(f'    {placed:,} of {total:,} climbs placed')
+
+
+def _hubs(args: argparse.Namespace) -> None:
+    from .hubs import build_hubs
+
+    if not args.db.is_file():
+        raise ValueError(f'Database not found: {args.db}')
+    for osm_file in args.osm_file:
+        if not osm_file.is_file():
+            raise ValueError(f'OSM file not found: {osm_file}')
+    count = build_hubs(args.db, args.osm_file, args.wikidata_cache)
+    print(f'{count:,} hubs written to {args.db}')
 
 
 def _prepare_extract(args: argparse.Namespace) -> None:
@@ -135,6 +147,22 @@ def build_parser() -> argparse.ArgumentParser:
         action='append',
         required=True,
         help='OSM extract covering some of the climbs; repeat for multi-region databases',
+    )
+
+    hubs = command('hubs', _hubs, 'Add "Hills to run in {city}" hub tables to a climbs.db that has places')
+    hubs.add_argument('--db', type=Path, default=Path('climbs.db'))
+    hubs.add_argument(
+        '--osm-file',
+        type=Path,
+        action='append',
+        required=True,
+        help='OSM extract with place nodes; repeat for multi-region databases',
+    )
+    hubs.add_argument(
+        '--wikidata-cache',
+        type=Path,
+        default=Path('wikidata-population.json'),
+        help='JSON cache of Wikidata populations, reused across runs (default: %(default)s)',
     )
 
     extract = command('prepare-extract', _prepare_extract, 'Prepare a whole-way OSM extract from local sources')

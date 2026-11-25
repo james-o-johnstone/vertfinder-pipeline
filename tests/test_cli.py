@@ -14,6 +14,7 @@ COMMANDS = (
     'tiles',
     'download-elevation',
     'places',
+    'hubs',
     'prepare-extract',
 )
 

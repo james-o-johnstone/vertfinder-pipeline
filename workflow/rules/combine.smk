@@ -1,5 +1,6 @@
 COMBINED = "results/combined"
 COMBINED_STAGES = ("merge", "places", "way_geojson", "pmtiles")
+WIKIDATA_CACHE = "resources/wikidata-population.json"
 
 
 rule merge:
@@ -34,13 +35,17 @@ rule places:
     params:
         osm=lambda w, input: " ".join(f"--osm-file {shlex.quote(path)}" for path in input.osm),
         places=config["places"],
+        wikidata_cache=WIKIDATA_CACHE,
         code=CODE["places"],
     log:
         "results/logs/combined/places.log",
     resources:
         **BUDGET,
     shell:
-        budgeted("places --merged {input.merged:q} {params.osm} --output {output.database:q}")
+        budgeted(
+            "places --merged {input.merged:q} {params.osm} --wikidata-cache {params.wikidata_cache:q} "
+            "--output {output.database:q}"
+        )
 
 
 rule combined_report:
