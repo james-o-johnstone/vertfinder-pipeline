@@ -66,8 +66,13 @@ joining. `strolling`, T1/T2 and untagged/unknown difficulty follow the normal
 pedestrian-access rules. Accessible outdoor `highway=steps` ways are included as
 trails and can join connected paths under the same conservative rules. The 200 m /
 5% minimums apply to the resulting climb, not each individual flight of steps; a
-climb made only of steps needs 5% and at least 20 m gain instead of 200 m. Climbs
-with any steps section store `has_steps` (tile property `steps`). Separately mapped
+climb made only of steps needs 5% and at least 20 m gain instead of 200 m. That
+steps-only minimum applies only where the terrain can measure the staircase: no
+section may be a tunnel (`tunnel` other than `no` or `building_passage`, whose steps
+stay at street level), every node needs a finite elevation of at least −500 m (lower
+values are terrain voids), and the average gradient must not exceed 100% (45°). A
+staircase that fails these checks must meet the normal 200 m / 5% minimums instead.
+Climbs with any steps section store `has_steps` (tile property `steps`). Separately mapped
 pavements (`footway=sidewalk`) are classed as `highway=sidewalk` roads with a
 pavement and never join trails.
 Steps keep the access, indoor/area and hiking-difficulty exclusions above.
