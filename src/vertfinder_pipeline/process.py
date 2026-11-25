@@ -72,6 +72,9 @@ HIGHWAY_TYPES = {
 CLIMB_MIN_DIST_M = 200
 CLIMB_MIN_GRAD = 5.0
 STEPS_MIN_GAIN_M = 20
+STEPS_MAX_AVG_GRAD = 100.0
+MIN_PLAUSIBLE_ELEVATION_M = -500.0
+OPEN_AIR_TUNNEL = {'no', 'building_passage'}
 CLIMB_CORE_MIN_GRAD = 3.0
 
 NO_ACCESS = {'private', 'no', 'customers', 'emergency', 'delivery', 'military', 'agricultural', 'forestry', 'permit'}
@@ -135,9 +138,18 @@ def all_steps(w: Way) -> bool:
     return w['highway'] == 'steps' and all(part['tags'].get('highway') == 'steps' for part in w.get('source_parts', ()))
 
 
+def steps_only_climb(w: Way, node_elev: Floats) -> bool:
+    """A staircase may use the steps-only minimum only where the terrain can measure it."""
+    return (
+        all_steps(w)
+        and not any(part['tags'].get('tunnel', 'no') not in OPEN_AIR_TUNNEL for part in w.get('source_parts', ()))
+        and all(math.isfinite(e) and e >= MIN_PLAUSIBLE_ELEVATION_M for e in (float(node_elev[n]) for n in w['nodes']))
+    )
+
+
 def meets_climb_minimum(dist_m: float, avg_grad: float, steps_only: bool = False) -> bool:
     if steps_only:
-        return avg_grad >= CLIMB_MIN_GRAD and dist_m * avg_grad / 100 >= STEPS_MIN_GAIN_M
+        return CLIMB_MIN_GRAD <= avg_grad <= STEPS_MAX_AVG_GRAD and dist_m * avg_grad / 100 >= STEPS_MIN_GAIN_M
     return dist_m >= CLIMB_MIN_DIST_M and avg_grad >= CLIMB_MIN_GRAD
 
 
@@ -580,7 +592,7 @@ def write_climb_if_qualifying(
         return False
     annotate_way_stats(features)
     p = features[0]['properties']
-    if not meets_climb_minimum(p['wayDist'], p['wayAvgGrad'], all_steps(w)):
+    if not meets_climb_minimum(p['wayDist'], p['wayAvgGrad'], steps_only_climb(w, node_elev)):
         return False
     write_climb_row(db, features, w, node_lat, node_lon)
     return True

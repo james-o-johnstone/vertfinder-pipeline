@@ -1,5 +1,6 @@
 import itertools
 import json
+import math
 import random
 import sqlite3
 import tempfile
@@ -494,6 +495,35 @@ class ShortStaircaseTest(unittest.TestCase):
 
     def test_staircase_shares_the_gradient_minimum(self):
         self.assertFalse(process.meets_climb_minimum(1000, 4, steps_only=True))
+
+    def test_staircase_steeper_than_45_degrees_on_average_is_implausible(self):
+        self.assertTrue(process.meets_climb_minimum(30, 100, steps_only=True))
+        self.assertFalse(process.meets_climb_minimum(7.1, 6982.2, steps_only=True))
+        self.assertFalse(process.meets_climb_minimum(38.6, 142.7, steps_only=True))
+
+    def written_ids(self, ways, elevations=None):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'climbs.db'
+            with redirect_stdout(StringIO()):
+                build_climbs_database(ways, self.LATITUDES, self.LONGITUDES, elevations or self.ELEVATIONS, path)
+            with closing(sqlite3.connect(path)) as db:
+                return [row[0] for row in db.execute('SELECT way_id FROM climbs')]
+
+    def test_short_staircase_in_a_tunnel_is_not_written(self):
+        tunnel = {**self.way('steps'), 'source_parts': [{'tags': {'highway': 'steps', 'tunnel': 'yes'}}]}
+        self.assertEqual(self.written_ids([tunnel]), [])
+
+    def test_staircase_marked_tunnel_no_or_building_passage_still_qualifies(self):
+        for tunnel in ('no', 'building_passage'):
+            with self.subTest(tunnel=tunnel):
+                staircase = {**self.way('steps'), 'source_parts': [{'tags': {'highway': 'steps', 'tunnel': tunnel}}]}
+                self.assertEqual(self.written_ids([staircase]), ['7'])
+
+    def test_short_staircase_with_a_missing_elevation_is_not_written(self):
+        self.assertEqual(self.written_ids([self.way('steps')], [0.0, 10.0, math.nan, 30.0]), [])
+
+    def test_short_staircase_on_an_elevation_void_is_not_written(self):
+        self.assertEqual(self.written_ids([self.way('steps')], [-1734.1, -1700.0, -1680.0, -1650.0]), [])
 
     def test_all_steps_needs_every_source_part_to_be_steps(self):
         self.assertTrue(process.all_steps(self.way('steps')))
