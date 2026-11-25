@@ -16,16 +16,17 @@ import array
 import json
 import math
 import sqlite3
-import sys
 import tempfile
 from collections.abc import Iterable, Sequence
 from contextlib import closing
 from pathlib import Path
 
 import numpy as np
+import osmium
 from tqdm import tqdm
 
 from .elevation_sources import download_copernicus_tiles, lookup_copernicus_elevations
+from .files import validate_output_paths
 from .gap_model import gap_dist
 from .models import (
     Bounds,
@@ -43,15 +44,10 @@ from .models import (
 )
 from .way_chaining import chain_ways, slice_source_parts, source_properties
 
-try:
-    import osmium
-except ImportError:
-    sys.exit('Missing dependency osmium: run uv sync')
-
-
 # ── Config ─────────────────────────────────────────────────────────────────────
 
 DEFAULT_ELEVATION_SOURCE = 'viewfinder'
+DEFAULT_MIN_PROMINENCE_M = 5.0
 OUT_CLIMBS_DB = Path('climbs.db')
 OUT_WAYS_GEOJSON = Path('gradients-ways.geojson')
 
@@ -150,15 +146,6 @@ def meets_climb_minimum(dist_m: float, avg_grad: float, steps_only: bool = False
     return dist_m >= CLIMB_MIN_DIST_M and avg_grad >= CLIMB_MIN_GRAD
 
 
-def _validate_output_paths(input_paths: Iterable[str | Path], output_paths: Iterable[str | Path]) -> None:
-    inputs = [Path(path) for path in input_paths]
-    outputs = [Path(path) for path in output_paths]
-    for index, output in enumerate(outputs):
-        for other in inputs + outputs[:index]:
-            if output.resolve() == other.resolve() or (output.exists() and other.exists() and output.samefile(other)):
-                raise ValueError(f'Output aliases an input or another output: {output}')
-
-
 def haversine(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     R = 6_371_000
     f1, f2 = math.radians(lat1), math.radians(lat2)
@@ -233,7 +220,7 @@ class WayHandler(osmium.SimpleHandler):
         super().__init__()
         self.ways: list[Way] = []
         self.raw_nodes: list[list[tuple[int, float, float]]] = []
-        self.bbox = bbox  # (S, W, N, E) or None for whole file
+        self.bbox = bbox
         self._seen = 0
 
     def way(self, w: osmium.osm.Way) -> None:
@@ -249,8 +236,8 @@ class WayHandler(osmium.SimpleHandler):
                 continue
             lat, lon = n.location.lat, n.location.lon
             if self.bbox:
-                S, W, N, E = self.bbox
-                if not (S <= lat <= N and W <= lon <= E):
+                west, south, east, north = self.bbox
+                if not (south <= lat <= north and west <= lon <= east):
                     continue
             if last_ordinal is None:
                 run_source_start = ordinal
@@ -303,28 +290,33 @@ class WayHandler(osmium.SimpleHandler):
             print(f'    {self._seen:,} ways read…', end='\r', flush=True)
 
 
+def _parse_ways(osm_file: Path, bbox: Bounds | None) -> WayHandler:
+    """Parse with progressively less memory-hungry node indexes, ending with a disk-backed one."""
+    errors: list[str] = []
+    for index in ('flex_mem', 'sparse_mem_array', 'dense_file_array'):
+        handler = WayHandler(bbox=bbox)
+        try:
+            if index == 'dense_file_array':
+                with tempfile.TemporaryDirectory(dir=osm_file.parent, prefix='.node-index-') as scratch:
+                    handler.apply_file(str(osm_file), locations=True, idx=f'{index},{Path(scratch) / "nodes.idx"}')
+            else:
+                handler.apply_file(str(osm_file), locations=True, idx=index)
+            return handler
+        # osmium reports both index allocation failures and malformed input as RuntimeError.
+        except (MemoryError, RuntimeError) as error:
+            errors.append(f'{index}: {type(error).__name__}: {error}')
+    raise RuntimeError(f'Failed to parse OSM file {osm_file}: ' + '; '.join(errors))
+
+
 def extract_ways(osm_path: str | Path, bbox: Bounds | None = None) -> tuple[list[Way], Float64Array, Float64Array]:
+    """Highway ways and their deduplicated node coordinates; bbox is (west, south, east, north)."""
     osm_file = Path(osm_path)
+    if not osm_file.is_file():
+        raise ValueError(f'OSM file not found: {osm_file}')
     print(f'Parsing {osm_file} …')
     if bbox:
-        print(f'      Filtering to bbox {bbox}')
-    if not osm_file.exists():
-        sys.exit(f'OSM file not found: {osm_file}')
-    handler = WayHandler(bbox=bbox)
-    for idx in ('flex_mem', 'sparse_mem_array', 'dense_file_array'):
-        try:
-            if idx == 'dense_file_array':
-                with tempfile.TemporaryDirectory(dir=osm_file.parent, prefix='.node-index-') as scratch:
-                    handler.apply_file(str(osm_file), locations=True, idx=f'{idx},{Path(scratch) / "nodes.idx"}')
-            else:
-                handler.apply_file(str(osm_file), locations=True, idx=idx)
-            break
-        except Exception as e:
-            last_err = e
-            handler.ways = []
-            handler.raw_nodes = []
-    else:
-        sys.exit(f'Failed to parse OSM file: {last_err}')
+        print(f'      Filtering to bbox (W, S, E, N) {bbox}')
+    handler = _parse_ways(osm_file, bbox)
 
     total_occurrences = sum(len(nodes) for nodes in handler.raw_nodes)
     print(f'\n    {len(handler.ways):,} highway ways | {total_occurrences:,} node references')
@@ -370,7 +362,7 @@ def merge_connected_ways(ways: Sequence[Way]) -> list[Way]:
 
 
 def split_ways_at_direction_changes(
-    ways: Iterable[Way], node_elev: Floats, min_prominence_m: float = 5.0, *, quiet: bool = False
+    ways: Iterable[Way], node_elev: Floats, min_prominence_m: float = DEFAULT_MIN_PROMINENCE_M, *, quiet: bool = False
 ) -> list[Way]:
     """Split ways at local elevation extrema with sufficient prominence.
 
@@ -446,7 +438,7 @@ def split_ways_at_direction_changes(
         # The extremum node is shared: end of one sub-way, start of the next.
         boundaries = [0, *split_idxs, len(nodes) - 1]
         sub_ways = [
-            _sub_way(w, f'{w["id"]}_{i}', boundaries[i], boundaries[i + 1])
+            sub_way(w, f'{w["id"]}_{i}', boundaries[i], boundaries[i + 1])
             for i in range(len(boundaries) - 1)
             if boundaries[i + 1] > boundaries[i]
         ]
@@ -462,7 +454,7 @@ def split_ways_at_direction_changes(
     return result
 
 
-def _sub_way(w: Way, way_id: WayId, start: int, end: int) -> Way:
+def sub_way(w: Way, way_id: WayId, start: int, end: int) -> Way:
     child: Way = {
         'id': way_id,
         'name': w['name'],
@@ -486,13 +478,13 @@ def _sub_way(w: Way, way_id: WayId, start: int, end: int) -> Way:
 # ── Trim ways to their steep cores ─────────────────────────────────────────────
 
 
-def _way_segments(w: Way, node_lat: Floats, node_lon: Floats, node_elev: Floats) -> list[tuple[int, float, float]]:
+def way_segments(w: Way, node_lat: Floats, node_lon: Floats, node_elev: Floats) -> list[tuple[int, float, float]]:
     """Storage's segments of a way as (end node index, gradient × distance, distance)."""
     segments, end = [], 0
-    for f in _way_features(w, node_lat, node_lon, node_elev):
+    for f in way_features(w, node_lat, node_lon, node_elev):
         coords = f['geometry']['coordinates']
         end += len(coords) - 1
-        dist = _segment_dist(coords)
+        dist = segment_dist(coords)
         segments.append((end, f['properties']['gradient'] * dist, dist))
     return segments
 
@@ -523,7 +515,7 @@ def _make_feature(coords: list[Coordinate], grad: float, w: Way) -> SegmentFeatu
             'highway': w['highway'],
             'name': w['name'],
             'wayId': w['id'],
-            # Placeholders — filled in by _annotate_way_stats after all segments built
+            # Placeholders — filled in by annotate_way_stats after all segments built
             'wayDist': 0.0,
             'wayAvgGrad': 0.0,
             'wayGapDist': 0.0,
@@ -531,12 +523,12 @@ def _make_feature(coords: list[Coordinate], grad: float, w: Way) -> SegmentFeatu
     }
 
 
-def _segment_dist(coords: Sequence[Sequence[float]]) -> float:
+def segment_dist(coords: Sequence[Sequence[float]]) -> float:
     c1, c2 = coords[0], coords[-1]
     return haversine(c1[1], c1[0], c2[1], c2[0])
 
 
-def _bucketed_avg_grad(grad_dists: Sequence[tuple[float, float]], window: float = AVG_GRAD_BUCKET_M) -> float:
+def bucketed_avg_grad(grad_dists: Sequence[tuple[float, float]], window: float = AVG_GRAD_BUCKET_M) -> float:
     # Signed gradients are averaged within each bucket first so short-segment elevation noise cancels.
     total = sum(d for _, d in grad_dists)
     if total <= 0:
@@ -552,14 +544,14 @@ def _bucketed_avg_grad(grad_dists: Sequence[tuple[float, float]], window: float 
     return acc / total
 
 
-def _annotate_way_stats(features: Sequence[SegmentFeature]) -> None:
+def annotate_way_stats(features: Sequence[SegmentFeature]) -> None:
     """Compute per-way totals across ALL segments and write them back onto each feature."""
     by_way: dict[WayId, list[tuple[float, float]]] = {}
     for f in features:
-        grad_dist = (f['properties']['gradient'], _segment_dist(f['geometry']['coordinates']))
+        grad_dist = (f['properties']['gradient'], segment_dist(f['geometry']['coordinates']))
         by_way.setdefault(f['properties']['wayId'], []).append(grad_dist)
     stats = {
-        wid: (round(sum(d for _, d in gd), 1), round(_bucketed_avg_grad(gd), 2), round(gap_dist(gd), 1))
+        wid: (round(sum(d for _, d in gd), 1), round(bucketed_avg_grad(gd), 2), round(gap_dist(gd), 1))
         for wid, gd in by_way.items()
     }
     for f in features:
@@ -702,14 +694,13 @@ def way_tile_features(
 
 
 def build_way_tiles_geojson(db_path: Path = OUT_CLIMBS_DB, out_path: Path = OUT_WAYS_GEOJSON) -> int:
-    _validate_output_paths([db_path], [out_path])
-    db = sqlite3.connect(db_path)
-    rows = db.execute("""
-        SELECT c.way_id, c.highway, c.dist_m, c.avg_grad, c.pavement, c.has_steps, c.gap_dist_m, g.geometry
-        FROM climbs c JOIN way_geometry g ON g.way_id = c.way_id
-    """)
+    validate_output_paths([db_path], [out_path])
     written = 0
-    with Path(out_path).open('w') as out:
+    with closing(sqlite3.connect(db_path)) as db, Path(out_path).open('w') as out:
+        rows = db.execute("""
+            SELECT c.way_id, c.highway, c.dist_m, c.avg_grad, c.pavement, c.has_steps, c.gap_dist_m, g.geometry
+            FROM climbs c JOIN way_geometry g ON g.way_id = c.way_id
+        """)
         out.write('{"type":"FeatureCollection","features":[')
         for way_id, highway, dist_m, avg_grad, pavement, steps, gap_dist_m, geometry in tqdm(
             rows, unit='way', desc='  Ways'
@@ -722,11 +713,10 @@ def build_way_tiles_geojson(db_path: Path = OUT_CLIMBS_DB, out_path: Path = OUT_
                 out.write(json.dumps(feature, separators=(',', ':')))
                 written += 1
         out.write(']}')
-    db.close()
     return written
 
 
-def _way_features(w: Way, node_lat: Floats, node_lon: Floats, node_elev: Floats) -> list[SegmentFeature]:
+def way_features(w: Way, node_lat: Floats, node_lon: Floats, node_elev: Floats) -> list[SegmentFeature]:
     """Segment features for a way, one per node pair; pairs without a gradient extend their neighbour."""
     nodes = w['nodes']
     coords_ll = [(node_lat[i], node_lon[i]) for i in nodes]
@@ -757,24 +747,32 @@ def _way_features(w: Way, node_lat: Floats, node_lon: Floats, node_elev: Floats)
     return features
 
 
+def write_climb_if_qualifying(
+    db: sqlite3.Connection, w: Way, node_lat: Floats, node_lon: Floats, node_elev: Floats
+) -> bool:
+    if not w.get('climb', True):
+        return False
+    features = way_features(w, node_lat, node_lon, node_elev)
+    if not features:
+        return False
+    annotate_way_stats(features)
+    p = features[0]['properties']
+    if not meets_climb_minimum(p['wayDist'], p['wayAvgGrad'], all_steps(w)):
+        return False
+    write_climb_row(db, features, w, node_lat, node_lon)
+    return True
+
+
 def build_climbs_database(
     ways: Iterable[Way], node_lat: Floats, node_lon: Floats, node_elev: Floats, db_path: str | Path
 ) -> dict[str, int]:
     db_path = Path(db_path)
     print('Computing gradients …')
-    climbs_written = 0
     with closing(open_climbs_db(db_path)) as climbs_db:
-        for w in tqdm(ways, unit='way', desc='  Segments'):
-            if not w.get('climb', True):
-                continue
-            features = _way_features(w, node_lat, node_lon, node_elev)
-            if not features:
-                continue
-            _annotate_way_stats(features)
-            p = features[0]['properties']
-            if meets_climb_minimum(p['wayDist'], p['wayAvgGrad'], all_steps(w)):
-                write_climb_row(climbs_db, features, w, node_lat, node_lon)
-                climbs_written += 1
+        climbs_written = sum(
+            write_climb_if_qualifying(climbs_db, w, node_lat, node_lon, node_elev)
+            for w in tqdm(ways, unit='way', desc='  Segments')
+        )
         climbs_db.commit()
 
     db_size_mb = db_path.stat().st_size / 1e6
@@ -798,7 +796,7 @@ def print_next_steps(ways_path: Path) -> None:
 
 
 def _check_output(output: Path, inputs: Sequence[Path], elevation_cache: Path) -> None:
-    _validate_output_paths(inputs, [output])
+    validate_output_paths(inputs, [output])
     if output.resolve().is_relative_to(elevation_cache.resolve()):
         raise ValueError(f'Output is inside elevation cache: {output}')
 
@@ -809,8 +807,8 @@ def run_process(
     *,
     elevation_source: str = DEFAULT_ELEVATION_SOURCE,
     elevation_cache: Path | None = None,
-    bbox: Sequence[float] | None = None,
-    min_prominence: float = 5.0,
+    bbox: Bounds | None = None,
+    min_prominence: float = DEFAULT_MIN_PROMINENCE_M,
 ) -> dict[str, int]:
     from .dataset_metadata import write_metadata
     from .elevation_sources import default_cache
@@ -822,17 +820,19 @@ def run_process(
         raise ValueError(f'OSM file not found: {osm_file}')
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    area = None
-    if bbox:
-        west, south, east, north = bbox
-        area = (south, west, north, east)
-    ways, node_lat, node_lon = extract_ways(osm_file, bbox=area)
+    ways, node_lat, node_lon = extract_ways(osm_file, bbox=bbox)
     ways = merge_connected_ways(ways)
     node_elev = lookup_elevations(node_lat, node_lon, source=elevation_source, cache_dir=elevation_cache)
     ways = split_ways_at_direction_changes(ways, node_elev, min_prominence_m=min_prominence)
     ways = trim_ways_to_climb_cores(ways, node_lat, node_lon, node_elev)
-    result = build_climbs_database(ways, node_lat, node_lon, node_elev, db_path)
-    write_metadata(db_path, [elevation_source])
+    partial = db_path.with_name(f'.{db_path.name}.partial')
+    try:
+        result = build_climbs_database(ways, node_lat, node_lon, node_elev, partial)
+        write_metadata(partial, [elevation_source])
+        partial.replace(db_path)
+    finally:
+        partial.unlink(missing_ok=True)
+    print(f'    Wrote {db_path}')
     print_next_steps(output_dir / OUT_WAYS_GEOJSON)
     return result
 
@@ -840,7 +840,7 @@ def run_process(
 def run_tiles(output_dir: Path) -> int:
     db_path = output_dir / OUT_CLIMBS_DB
     ways_path = output_dir / OUT_WAYS_GEOJSON
-    _validate_output_paths([db_path], [ways_path])
+    validate_output_paths([db_path], [ways_path])
     if not db_path.is_file():
         raise ValueError(f'Database not found: {db_path}')
     print(f'Building {ways_path} from {db_path} …')

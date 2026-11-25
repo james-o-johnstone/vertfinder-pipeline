@@ -132,6 +132,8 @@ class GraphStore(AbstractContextManager['GraphStore', None]):
 
 
 def extract_graph(osm_file: str | Path, store: GraphStore, *, bbox: Bounds | None = None) -> dict[str, int]:
+    """Spool eligible ways and their node coordinates into store; bbox is (west, south, east, north)."""
+
     class Ways(osmium.SimpleHandler):
         def __init__(self) -> None:
             super().__init__()
@@ -189,8 +191,10 @@ def extract_graph(osm_file: str | Path, store: GraphStore, *, bbox: Bounds | Non
             if not node.location.valid():
                 return
             lat, lon = node.location.lat, node.location.lon
-            if bbox and not (bbox[0] <= lat <= bbox[2] and bbox[1] <= lon <= bbox[3]):
-                return
+            if bbox:
+                west, south, east, north = bbox
+                if not (south <= lat <= north and west <= lon <= east):
+                    return
             self.pending.append((lat, lon, lat, lon, node.id))
             if len(self.pending) >= store.batch_size:
                 self.flush()

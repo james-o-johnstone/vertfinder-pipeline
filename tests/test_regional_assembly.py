@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from vertfinder_pipeline import process, regional_assembly, regional_build
+from vertfinder_pipeline import attempts, files, process, regional_assembly, regional_build, toolchain
 from vertfinder_pipeline.models import Way
 from vertfinder_pipeline.regional_artifacts import hash_artifacts
 
@@ -200,7 +200,7 @@ class AssemblyLifecycleTest(AssemblyFixture):
 
     def setUp(self):
         super().setUp()
-        self.versions = regional_build.tool_versions()
+        self.versions = toolchain.tool_versions()
         self.manifest = self.root / 'assembly.json'
         self.data: dict[str, Any] = {
             'version': 1,
@@ -249,7 +249,7 @@ class AssemblyLifecycleTest(AssemblyFixture):
             ),
         }
         path = directory / 'report.json'
-        regional_build.atomic_json(path, report)
+        files.atomic_json(path, report)
         self.data['regions'].append({'id': identifier, 'report': str(path)})
         return path
 
@@ -285,7 +285,7 @@ class AssemblyLifecycleTest(AssemblyFixture):
 
     def test_new_module_change_rejects_incompatible_regional_report(self):
         self.report('a', [(20, 51, -2, 'A')])
-        actual = regional_build.hash_file
+        actual = files.hash_file
 
         def changed(path):
             return '0' * 64 if Path(path).name == 'climb_cores.py' else actual(path)
@@ -300,7 +300,7 @@ class AssemblyLifecycleTest(AssemblyFixture):
         original_report = source.read_bytes()
         database = source.parent / 'climbs.db'
         original_database = database.read_bytes()
-        original_reusable = regional_build._reusable
+        original_reusable = attempts.reusable_attempt
         for mutation in ('report', 'database'):
 
             def mutate_after_validation(*args, mutation=mutation):
@@ -315,7 +315,7 @@ class AssemblyLifecycleTest(AssemblyFixture):
 
             with (
                 self.subTest(mutation=mutation),
-                patch('vertfinder_pipeline.regional_build._reusable', side_effect=mutate_after_validation),
+                patch('vertfinder_pipeline.attempts.reusable_attempt', side_effect=mutate_after_validation),
             ):
                 with self.assertRaises(ValueError):
                     self.run_assembly()
@@ -353,7 +353,7 @@ class AssemblyLifecycleTest(AssemblyFixture):
             {'min_free_disk_gib': True},
             {'output_root': '.'},
             {'output_root': str(self.root / 'a')},
-            {'output_root': str(regional_build.PACKAGE)},
+            {'output_root': str(toolchain.PACKAGE)},
         ]
         for changes in mutations:
             self.data = {**original, **changes}
@@ -387,7 +387,7 @@ class AssemblyLifecycleTest(AssemblyFixture):
             )
             return -9, 12345
 
-        with patch('vertfinder_pipeline.regional_build._run_child', side_effect=stopped):
+        with patch('vertfinder_pipeline.attempts.run_child', side_effect=stopped):
             with self.assertRaises(RuntimeError):
                 self.run_assembly()
         report = json.loads(next((self.root / 'combined-builds/combined/attempts').glob('*/report.json')).read_text())

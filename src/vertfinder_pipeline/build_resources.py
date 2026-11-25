@@ -3,11 +3,12 @@ import os
 import shutil
 import signal
 import subprocess
-import sys
 import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
+
+from .files import rss_bytes
 
 
 def free_disk_bytes(path: str | Path) -> int:
@@ -122,6 +123,6 @@ def run_budgeted_child(
             _signal_group(child.pid, signal.SIGKILL)
             collect(child, block=True)
             result['exit_code'] = child.returncode
-        own_peak = int(usage.ru_maxrss * (1 if sys.platform == 'darwin' else 1024)) if usage else 0
+        own_peak = rss_bytes(usage.ru_maxrss) if usage else 0
         result['peak_rss_bytes'] = max(own_peak, result['sampled_peak_rss_bytes'])
     return result

@@ -108,28 +108,24 @@ def iter_local_chains(store: GraphStore) -> Iterator[tuple[Way, Float64Array, Fl
 
 
 def write_graph_climbs(
-    store: GraphStore, db_path: str | Path, *, elevation_source: str | None = None
+    store: GraphStore,
+    db_path: str | Path,
+    *,
+    elevation_source: str | None = None,
+    min_prominence_m: float = process.DEFAULT_MIN_PROMINENCE_M,
 ) -> dict[str, int]:
     hills = split_count = trimmed_count = 0
     with closing(process.open_climbs_db(Path(db_path))) as db:
         for way, latitudes, longitudes, elevations in iter_local_chains(store):
-            children = process.split_ways_at_direction_changes([way], elevations, min_prominence_m=5, quiet=True)
+            children = process.split_ways_at_direction_changes(
+                [way], elevations, min_prominence_m=min_prominence_m, quiet=True
+            )
             split_count += len(children)
             children = process.trim_ways_to_climb_cores(children, latitudes, longitudes, elevations, quiet=True)
             trimmed_count += len(children)
-            for child in children:
-                if not child.get('climb', True):
-                    continue
-                features = process._way_features(child, latitudes, longitudes, elevations)
-                if not features:
-                    continue
-                process._annotate_way_stats(features)
-                properties = features[0]['properties']
-                if process.meets_climb_minimum(
-                    properties['wayDist'], properties['wayAvgGrad'], process.all_steps(child)
-                ):
-                    process.write_climb_row(db, features, child, latitudes, longitudes)
-                    hills += 1
+            hills += sum(
+                process.write_climb_if_qualifying(db, child, latitudes, longitudes, elevations) for child in children
+            )
             if split_count % store.batch_size < len(children):
                 db.commit()
             store.checkpoint(f'database: {split_count:,} split ways, {hills:,} qualifying climbs', len(children))

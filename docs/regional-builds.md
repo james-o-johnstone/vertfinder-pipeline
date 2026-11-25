@@ -12,15 +12,11 @@ Use the Python environment from the [README](../README.md#setup). Install the lo
 npm dependencies with `npm ci`; Node, the `pmtiles` package and tippecanoe must be
 available.
 
-The checkout pins Node.js **22.16.0** in `.tool-versions`. Run from the checkout
-with that version for the full build and assembly; a tool-version change during
-a run invalidates final acceptance even if its artifacts have finished writing.
-With asdf, also export the selection so workers in external output directories
-and temporary-directory tests inherit it:
-
-```bash
-export ASDF_NODEJS_VERSION=22.16.0
-```
+The checkout pins Node.js **22.16.0** in `.tool-versions`. Builds resolve `node`
+from the checkout directory and record the real binary, so version-manager shims
+select the pinned version even for output directories elsewhere. A tool-version
+change during a run invalidates final acceptance even if its artifacts have
+finished writing.
 
 Supply downloaded OSM extracts with complete way/node context. The runner never
 downloads OSM. Elevation tiles are fetched on demand into a shared, validated

@@ -11,9 +11,9 @@ from pathlib import Path
 import osmium
 
 from . import process
+from .files import check_disk, hash_file, validate_output_paths
 from .models import JsonObject
 from .osm_acquisition import osm_timestamp
-from .regional_build import _check_disk, hash_file
 
 
 def ownership_signature() -> str:
@@ -37,7 +37,7 @@ def audit_ownership(
             raise ValueError('Invalid ownership group id')
     paths = [Path(group['osm_file']).resolve() for group in groups]
     database = Path(database_path).absolute()
-    process._validate_output_paths(paths, [database])
+    validate_output_paths(paths, [database])
     if database.exists() or database.is_symlink():
         raise ValueError('Ownership database must be a fresh output')
     if any(osm_timestamp(path) != expected_timestamp for path in paths):
@@ -47,8 +47,7 @@ def audit_ownership(
         raise ValueError('Ownership source timestamp changed')
     signature = ownership_signature()
     database.parent.mkdir(parents=True, exist_ok=True)
-    config = {'min_free_disk_gib': min_free_disk_gib}
-    _check_disk(config, database.parent)
+    check_disk(database.parent, min_free_disk_gib)
     pool = osmium.io.ThreadPool(4)
     with closing(sqlite3.connect(database)) as db:
         db.execute('PRAGMA journal_mode=OFF')
@@ -82,13 +81,13 @@ def audit_ownership(
                 count += 1
                 if count % 100000 == 0:
                     db.commit()
-                    _check_disk(config, database.parent)
+                    check_disk(database.parent, min_free_disk_gib)
                     print(f'ownership: {groups[number]["id"]}: {count:,} eligible ways', file=sys.stderr, flush=True)
             if batch:
                 db.executemany('INSERT OR IGNORE INTO owners VALUES (?,?,?)', batch)
                 batch.clear()
             db.commit()
-            _check_disk(config, database.parent)
+            check_disk(database.parent, min_free_disk_gib)
         print('ownership: checking cross-group references', file=sys.stderr, flush=True)
         conflict = db.execute(
             'SELECT kind,id FROM owners GROUP BY kind,id HAVING count(*)>1 ORDER BY kind,id LIMIT 1'

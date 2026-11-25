@@ -30,7 +30,7 @@ def _cores(
     nodes = list(way['nodes'])
     reverse = should_reverse(nodes, latitudes, longitudes, elevations)
     ordered = nodes[::-1] if reverse else nodes
-    segments = process._way_segments({**way, 'nodes': ordered}, latitudes, longitudes, elevations)
+    segments = process.way_segments({**way, 'nodes': ordered}, latitudes, longitudes, elevations)
     ends, distances, absolute = [0], [0.0], [0.0]
     for end, gradient_distance, distance in segments:
         ends.append(end)
@@ -81,10 +81,10 @@ def _cores(
         while heap:
             negative, a, b, rank = heapq.heappop(heap)
             start, end = original_interval(a, b)
-            child = process._sub_way(way, way['id'], start, end)
-            features = process._way_features(child, latitudes, longitudes, elevations)
+            child = process.sub_way(way, way['id'], start, end)
+            features = process.way_features(child, latitudes, longitudes, elevations)
             if features:
-                process._annotate_way_stats(features)
+                process.annotate_way_stats(features)
                 properties = features[0]['properties']
                 if process.meets_climb_minimum(properties['wayDist'], properties['wayAvgGrad']):
                     return -negative, a, b
@@ -133,17 +133,17 @@ def trim_ways(
         for core in sorted(cores, key=lambda c: c[1]):
             _, start, end = core
             if start > pos:
-                result.append({**process._sub_way(way, f'{way["id"]}_t{gaps}', pos, start), 'climb': False})
+                result.append({**process.sub_way(way, f'{way["id"]}_t{gaps}', pos, start), 'climb': False})
                 gaps += 1
             if core is best:
                 identifier = way['id']
             else:
                 extra += 1
                 identifier = f'{way["id"]}_c{extra}'
-            result.append(process._sub_way(way, identifier, start, end))
+            result.append(process.sub_way(way, identifier, start, end))
             pos = end
         if pos < last:
-            result.append({**process._sub_way(way, f'{way["id"]}_t{gaps}', pos, last), 'climb': False})
+            result.append({**process.sub_way(way, f'{way["id"]}_t{gaps}', pos, last), 'climb': False})
         trimmed += 1
     if not quiet:
         print(f'    {trimmed:,} ways trimmed to native-node cores → {len(result):,} ways total')

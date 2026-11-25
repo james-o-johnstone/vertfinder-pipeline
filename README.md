@@ -28,6 +28,7 @@ from OpenStreetMap, as provided for in section 4.6 of the Open Database License.
 
 ## Setup
 
+Runs on Linux and macOS; the regional builds rely on POSIX file locks and process groups.
 Requires [uv](https://docs.astral.sh/uv/), which installs Python 3.13 and the locked
 dependencies, plus [tippecanoe](https://github.com/felt/tippecanoe) for map tiles.
 Regional builds also need Node.js 22 to validate PMTiles; `.tool-versions` pins it for
@@ -53,10 +54,11 @@ Elevation tiles are downloaded on demand into `viewfinder_tiles/`. The default s
 is Viewfinder Panoramas 1″; use `--elevation-source copernicus` for Copernicus DEM
 GLO-30. Missing coverage fails rather than falling back silently. Run
 `uv run vertfinder-pipeline --help` for every command, and `COMMAND --help` for its options.
+Add `--debug` before the command to print a full traceback when a command fails.
 
 For countries or several regions, use the disk-backed [regional builds](docs/regional-builds.md)
-and [assembly](docs/regional-assembly.md). They fingerprint the package files, so run them
-from a git checkout:
+and [assembly](docs/regional-assembly.md). They fingerprint the package files and refuse to
+write over the source tree, so run them (and `prepare-groups`) from a git checkout:
 
 ```bash
 uv run vertfinder-pipeline build-regions --manifest MANIFEST

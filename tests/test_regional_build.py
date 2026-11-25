@@ -17,7 +17,7 @@ import numpy as np
 
 from tests.osm_fixtures import write_osm
 from tests.test_elevation_sources import write_tile
-from vertfinder_pipeline import regional_build
+from vertfinder_pipeline import attempts, files, regional_build, toolchain
 
 
 class ManifestFixture(unittest.TestCase):
@@ -131,8 +131,8 @@ class ManifestTest(ManifestFixture):
             {'output_root': '.'},
             {'output_root': 'cache/builds'},
             {'elevation_cache': 'builds/cache'},
-            {'output_root': str(regional_build.ROOT)},
-            {'output_root': str(regional_build.PACKAGE)},
+            {'output_root': str(toolchain.ROOT)},
+            {'output_root': str(toolchain.PACKAGE)},
         ]:
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 self.load({**self.data, **changes})
@@ -144,7 +144,7 @@ class ManifestTest(ManifestFixture):
 
 class FingerprintTest(ManifestFixture):
     def test_compatibility_signature_includes_adopted_implementation_modules(self):
-        actual = regional_build.hash_file
+        actual = files.hash_file
         original = regional_build.pipeline_signature({})
         for filename in ('climb_cores.py', 'viewfinder.py', 'dataset_metadata.py'):
 
@@ -156,7 +156,7 @@ class FingerprintTest(ManifestFixture):
 
     def test_backend_source_change_invalidates_reuse(self):
         before = regional_build.pipeline_signature({})
-        original = regional_build.hash_file
+        original = files.hash_file
 
         def changed(path):
             return '0' * 64 if Path(path).name == 'disk_chaining.py' else original(path)
@@ -194,8 +194,8 @@ class FingerprintTest(ManifestFixture):
 
     def test_atomic_json_replaces_a_complete_document(self):
         path = self.root / 'state.json'
-        regional_build.atomic_json(path, {'status': 'running'})
-        regional_build.atomic_json(path, {'status': 'completed'})
+        files.atomic_json(path, {'status': 'running'})
+        files.atomic_json(path, {'status': 'completed'})
         self.assertEqual(json.loads(path.read_text()), {'status': 'completed'})
         self.assertEqual(list(self.root.glob('*.partial')), [])
 
@@ -239,7 +239,7 @@ class RunnerRestartTest(ManifestFixture):
         self.assertFalse((self.root / 'builds/test/completed.json').exists())
 
     def test_cleanup_failure_preserves_accepted_build(self):
-        with patch('vertfinder_pipeline.regional_build._cleanup_scratch', side_effect=OSError('scratch busy')):
+        with patch('vertfinder_pipeline.attempts.cleanup_scratch', side_effect=OSError('scratch busy')):
             result = self.run_build()
         self.assertEqual(result['regions'][0]['status'], 'built')
         report = json.loads((self.attempt() / 'report.json').read_text())
@@ -312,10 +312,10 @@ class RunnerRestartTest(ManifestFixture):
             return -9, 12345
 
         self.load()
-        with patch('vertfinder_pipeline.regional_build._run_child', side_effect=stopped):
+        with patch('vertfinder_pipeline.attempts.run_child', side_effect=stopped):
             with self.assertRaises(RuntimeError):
                 self.run_build()
-        report = regional_build.read_json(next((self.root / 'builds/test/attempts').glob('*/report.json')))
+        report = files.read_json(next((self.root / 'builds/test/attempts').glob('*/report.json')))
         self.assertEqual(report['status'], 'failed')
         self.assertEqual(report['stop_reason'], 'disk_reserve')
         self.assertEqual(report['exit_code'], -9)
@@ -572,7 +572,7 @@ class RunnerRestartTest(ManifestFixture):
         )
         try:
             with (self.root / 'lock').open('a') as lock:
-                code, _ = regional_build._run_child([sys.executable, str(script)], attempt, lock.fileno())
+                code, _ = attempts.run_child([sys.executable, str(script)], attempt, lock.fileno())
             self.assertEqual(code, -signal.SIGKILL)
             pids = json.loads(marker.read_text())
             deadline = time.monotonic() + 3

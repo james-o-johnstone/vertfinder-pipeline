@@ -153,6 +153,39 @@ class ProcessorPathTest(ProcessorFixture):
             self.run_build(self.root, source)
         self.assertEqual(source.read_bytes(), original)
 
+    def test_failed_rebuild_keeps_previous_database(self):
+        output = self.root / 'build'
+        self.run_build(output)
+        before = self.rows(output)
+        with (
+            patch('vertfinder_pipeline.dataset_metadata.write_metadata', side_effect=RuntimeError('interrupted')),
+            self.assertRaisesRegex(RuntimeError, 'interrupted'),
+        ):
+            self.run_build(output)
+        self.assertEqual(self.rows(output), before)
+        self.assertEqual(sorted(path.name for path in output.iterdir()), ['climbs.db'])
+
+    def test_bbox_is_west_south_east_north(self):
+        output = self.root / 'build'
+        with redirect_stdout(StringIO()):
+            process.run_process(
+                self.osm,
+                output,
+                elevation_source='copernicus',
+                elevation_cache=self.cache,
+                bbox=(-2.75, 51.45, -2.65, 51.55),
+            )
+        self.assertEqual(len(self.rows(output)['climbs']), 1)
+        with redirect_stdout(StringIO()):
+            process.run_process(
+                self.osm,
+                output,
+                elevation_source='copernicus',
+                elevation_cache=self.cache,
+                bbox=(51.45, -2.75, 51.55, -2.65),
+            )
+        self.assertEqual(self.rows(output)['climbs'], [])
+
     def test_missing_explicit_input_does_not_create_outputs(self):
         output = self.root / 'missing'
         with self.assertRaises(ValueError):
@@ -200,7 +233,7 @@ class WayGeometryTest(unittest.TestCase):
             process._make_feature([[-2.60, 51.45], [-2.59, 51.45]], 5.0, w),
             process._make_feature([[-2.59, 51.45], [-2.58, 51.46]], -2.5, w),
         ]
-        process._annotate_way_stats(features)
+        process.annotate_way_stats(features)
         process.write_climb_row(self.db, features, w, NODE_LAT, NODE_LON)
 
     def test_writes_segments_in_way_order(self):
@@ -347,34 +380,34 @@ class RawWayFeaturesTest(unittest.TestCase):
         ):
             with self.subTest(longitudes=longitudes):
                 way: Way = {**_way(1), 'nodes': list(range(len(longitudes)))}
-                features = process._way_features(way, [0.0] * len(longitudes), longitudes, elevations)
+                features = process.way_features(way, [0.0] * len(longitudes), longitudes, elevations)
                 self.assertEqual(len(features), expected_count)
                 self.assertEqual([feature['properties']['gradient'] for feature in features], [9.0] * expected_count)
                 self.assertEqual(features[0]['geometry']['coordinates'][0], [0.0, 0.0])
                 self.assertEqual(features[-1]['geometry']['coordinates'][-1], [longitudes[-1], 0.0])
 
     def test_way_with_only_zero_length_segments_has_no_features(self):
-        features = process._way_features(_way(1), [0.0] * 3, [0.0] * 3, [10.0] * 3)
+        features = process.way_features(_way(1), [0.0] * 3, [0.0] * 3, [10.0] * 3)
         self.assertEqual(features, [])
 
 
 class BucketedAvgGradTest(unittest.TestCase):
     def test_noise_within_a_bucket_cancels(self):
-        self.assertAlmostEqual(process._bucketed_avg_grad([(10.0, 50.0), (-10.0, 50.0)]), 0.0)
+        self.assertAlmostEqual(process.bucketed_avg_grad([(10.0, 50.0), (-10.0, 50.0)]), 0.0)
 
     def test_steady_climb_keeps_its_gradient(self):
-        self.assertAlmostEqual(process._bucketed_avg_grad([(6.0, 60.0), (6.0, 60.0), (6.0, 60.0)]), 6.0)
+        self.assertAlmostEqual(process.bucketed_avg_grad([(6.0, 60.0), (6.0, 60.0), (6.0, 60.0)]), 6.0)
 
     def test_buckets_are_weighted_by_length_including_the_trailing_partial_bucket(self):
         # buckets: [4@100], [10@50] -> (400 + 500) / 150
-        self.assertAlmostEqual(process._bucketed_avg_grad([(4.0, 100.0), (10.0, 50.0)]), 6.0)
+        self.assertAlmostEqual(process.bucketed_avg_grad([(4.0, 100.0), (10.0, 50.0)]), 6.0)
 
     def test_buckets_start_from_the_downhill_end(self):
         # net descent, so bucket from the end: [-9@60, 2@60] -> 3.5 over 120, [2@60] -> 2 over 60
-        self.assertAlmostEqual(process._bucketed_avg_grad([(2.0, 60.0), (2.0, 60.0), (-9.0, 60.0)]), 3.0)
+        self.assertAlmostEqual(process.bucketed_avg_grad([(2.0, 60.0), (2.0, 60.0), (-9.0, 60.0)]), 3.0)
 
     def test_zero_length_way(self):
-        self.assertEqual(process._bucketed_avg_grad([]), 0.0)
+        self.assertEqual(process.bucketed_avg_grad([]), 0.0)
 
 
 class AnnotateWayStatsTest(unittest.TestCase):
@@ -384,7 +417,7 @@ class AnnotateWayStatsTest(unittest.TestCase):
             process._make_feature([[-2.6000, 51.45], [-2.6004, 51.45]], 10.0, w),
             process._make_feature([[-2.6004, 51.45], [-2.6008, 51.45]], -10.0, w),
         ]
-        process._annotate_way_stats(features)
+        process.annotate_way_stats(features)
         self.assertEqual(features[0]['properties']['wayAvgGrad'], 0.0)
 
     def test_way_gap_dist_weights_segments_by_gap_factor(self):
@@ -394,8 +427,8 @@ class AnnotateWayStatsTest(unittest.TestCase):
             process._make_feature([[-2.6, 51.45], [-2.6, 51.45 + step]], 10.0, w),
             process._make_feature([[-2.6, 51.45 + step], [-2.6, 51.45 + 2 * step]], 0.0, w),
         ]
-        process._annotate_way_stats(features)
-        dists = [process._segment_dist(f['geometry']['coordinates']) for f in features]
+        process.annotate_way_stats(features)
+        dists = [process.segment_dist(f['geometry']['coordinates']) for f in features]
         for f in features:
             self.assertEqual(f['properties']['wayGapDist'], round(1.46 * dists[0] + dists[1], 1))
         self.assertAlmostEqual(features[0]['properties']['wayGapDist'], 246.0, delta=0.5)
@@ -413,7 +446,7 @@ class BuildWayTilesGeojsonTest(unittest.TestCase):
                 process._make_feature([[-2.60, 51.45], [-2.59, 51.45]], 5.0, w),
                 process._make_feature([[-2.59, 51.45], [-2.58, 51.46]], -2.5, w),
             ]
-            process._annotate_way_stats(features)
+            process.annotate_way_stats(features)
             process.write_climb_row(db, features, w, NODE_LAT, NODE_LON)
         db.commit()
         db.close()
@@ -704,7 +737,7 @@ class SourceExtractionTest(unittest.TestCase):
 
     def test_invalid_osm_preserves_parse_failure(self):
         self.path.write_text('<osm version="0.6"><way')
-        with self.assertRaisesRegex(SystemExit, 'Failed to parse OSM file'), redirect_stdout(StringIO()):
+        with self.assertRaisesRegex(RuntimeError, 'Failed to parse OSM file'), redirect_stdout(StringIO()):
             process.extract_ways(self.path)
 
 
@@ -812,8 +845,8 @@ class JoiningIntegrationTest(unittest.TestCase):
         merged = process.merge_connected_ways(ways)
         self.assertEqual(len(merged), 1)
         self.assertEqual({part['way_id'] for part in merged[0]['source_parts']}, {100, 101, 103})
-        features = process._way_features(merged[0], latitudes, longitudes, [0, 8, 11, 19])
-        process._annotate_way_stats(features)
+        features = process.way_features(merged[0], latitudes, longitudes, [0, 8, 11, 19])
+        process.annotate_way_stats(features)
         properties = features[0]['properties']
         self.assertAlmostEqual(properties['wayDist'], 230.2, places=1)
         self.assertTrue(process.meets_climb_minimum(properties['wayDist'], properties['wayAvgGrad']))
@@ -838,15 +871,15 @@ class JoiningIntegrationTest(unittest.TestCase):
         )
         elevations = [0, 12, 26.4, 40]
         for way in ways:
-            features = process._way_features(way, latitudes, longitudes, elevations)
-            process._annotate_way_stats(features)
+            features = process.way_features(way, latitudes, longitudes, elevations)
+            process.annotate_way_stats(features)
             properties = features[0]['properties']
             self.assertFalse(process.meets_climb_minimum(properties['wayDist'], properties['wayAvgGrad']))
         merged = process.merge_connected_ways(ways)
         self.assertEqual(len(merged), 1)
         self.assertEqual([part['way_id'] for part in merged[0]['source_parts']], [101, 102, 103])
-        features = process._way_features(merged[0], latitudes, longitudes, elevations)
-        process._annotate_way_stats(features)
+        features = process.way_features(merged[0], latitudes, longitudes, elevations)
+        process.annotate_way_stats(features)
         properties = features[0]['properties']
         self.assertAlmostEqual(properties['wayDist'], 500.4, places=1)
         self.assertEqual(properties['wayAvgGrad'], 8)
@@ -874,8 +907,8 @@ class JoiningIntegrationTest(unittest.TestCase):
         for way in process.split_ways_at_direction_changes(ways, elevations):
             edges = [(min(a, b), max(a, b)) for a, b in itertools.pairwise(way['nodes']) if a != b]
             self.assertEqual(len(edges), len(set(edges)))
-            features = process._way_features(way, latitudes, longitudes, elevations)
-            process._annotate_way_stats(features)
+            features = process.way_features(way, latitudes, longitudes, elevations)
+            process.annotate_way_stats(features)
             properties = features[0]['properties']
             if process.meets_climb_minimum(properties['wayDist'], properties['wayAvgGrad']):
                 accepted.append(properties)
@@ -948,8 +981,8 @@ class JoiningIntegrationTest(unittest.TestCase):
             db = process.open_climbs_db(path / 'climbs.db')
             try:
                 for way in children:
-                    features = process._way_features(way, latitudes, longitudes, elevations)
-                    process._annotate_way_stats(features)
+                    features = process.way_features(way, latitudes, longitudes, elevations)
+                    process.annotate_way_stats(features)
                     process.write_climb_row(db, features, way, latitudes, longitudes)
                 db.commit()
                 self.assertEqual(

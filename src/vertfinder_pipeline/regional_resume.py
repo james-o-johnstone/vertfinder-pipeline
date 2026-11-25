@@ -14,7 +14,9 @@ from typing import Any
 
 from . import elevation_sources as elevation
 from . import regional_build as rb
+from .files import atomic_json, hash_file, read_json
 from .models import JsonObject
+from .toolchain import PACKAGE, tool_versions
 
 GRAPH_SOURCES = ('process.py', 'way_chaining.py', 'disk_graph.py', 'disk_chaining.py')
 GRAPH_OPTIONS = (
@@ -31,19 +33,19 @@ GRAPH_OPTIONS = (
 
 
 def graph_source_hashes() -> dict[str, str]:
-    return {name: rb.hash_file(rb.PACKAGE / name) for name in GRAPH_SOURCES}
+    return {name: hash_file(PACKAGE / name) for name in GRAPH_SOURCES}
 
 
 def sampling_signature() -> dict[str, str]:
     from . import viewfinder
 
     functions: dict[str, Callable[..., Any]] = {
-        '_tile_path': elevation._tile_path,
-        '_sample_copernicus': elevation._sample_copernicus,
-        'band_for': elevation._TileStore.band_for,
+        'copernicus_tile_path': elevation.copernicus_tile_path,
+        'sample_tiles': elevation.sample_tiles,
+        'band_for': elevation.TileStore.band_for,
         'sampler_sample': elevation.CopernicusSampler.sample,
         **{
-            name: getattr(elevation._TileStore, name)
+            name: getattr(elevation.TileStore, name)
             for name in ('metadata_for', 'resolve', 'local_sample', 'sample', 'path_for', 'download', 'validate')
         },
         **{
@@ -52,8 +54,8 @@ def sampling_signature() -> dict[str, str]:
         },
     }
     return {
-        'implementation': rb.hash_file(elevation.__file__),
-        'viewfinder_implementation': rb.hash_file(viewfinder.__file__),
+        'implementation': hash_file(elevation.__file__),
+        'viewfinder_implementation': hash_file(viewfinder.__file__),
         **{
             name: hashlib.sha256(inspect.getsource(function).encode()).hexdigest()
             for name, function in functions.items()
@@ -76,13 +78,13 @@ def _compatible_report(report: JsonObject, region: JsonObject, expected_options:
     original = {key: value for key, value in report.get('region', {}).items() if key != 'resume_from'}
     if original != expected:
         raise ValueError('Checkpoint region does not match requested input')
-    if report.get('inputs', {}).get('osm', {}).get('sha256') != rb.hash_file(region['osm_file']):
+    if report.get('inputs', {}).get('osm', {}).get('sha256') != hash_file(region['osm_file']):
         raise ValueError('Checkpoint input digest changed')
     options = report.get('options', {})
     expected_options = expected_options or rb.build_options(options.get('elevation_source', 'copernicus'))
     if any(options.get(name) != expected_options[name] for name in GRAPH_OPTIONS):
         raise ValueError('Checkpoint graph options are incompatible')
-    versions = rb.tool_versions()
+    versions = tool_versions()
     if any(
         report.get('versions', {}).get(name) != versions[name] for name in ('python', 'osmium', 'numpy', 'rasterio')
     ):
@@ -104,8 +106,8 @@ def capture_checkpoint(
     attempt_dir: str | Path, output_path: str | Path, source_hashes: Mapping[str, str] | None = None
 ) -> JsonObject:
     attempt, output = Path(attempt_dir).resolve(), Path(output_path).resolve()
-    report: JsonObject = rb.read_json(attempt / 'report.json')
-    request = rb.read_json(attempt / 'worker-input.json')
+    report: JsonObject = read_json(attempt / 'report.json')
+    request = read_json(attempt / 'worker-input.json')
     _compatible_report(report, request['region'])
     hashes = source_hashes if source_hashes is not None else report.get('graph_source_hashes', {})
     if any(hashes.get(name) != value for name, value in graph_source_hashes().items()):
@@ -127,12 +129,12 @@ def capture_checkpoint(
         'unique_nodes': nodes,
         'valid_elevation_nodes': heights,
         'joined_ways': chains,
-        'graph_sha256': rb.hash_file(graph),
+        'graph_sha256': hash_file(graph),
         'graph_bytes': graph.stat().st_size,
-        'report_sha256': rb.hash_file(attempt / 'report.json'),
-        'request_sha256': rb.hash_file(attempt / 'worker-input.json'),
+        'report_sha256': hash_file(attempt / 'report.json'),
+        'request_sha256': hash_file(attempt / 'worker-input.json'),
     }
-    rb.atomic_json(output, record)
+    atomic_json(output, record)
     return record
 
 
@@ -140,7 +142,7 @@ def validate_checkpoint(
     checkpoint: str | Path, region: JsonObject, *, options: JsonObject | None = None
 ) -> tuple[JsonObject, JsonObject]:
     path = Path(checkpoint).resolve()
-    record: object = rb.read_json(path)
+    record: object = read_json(path)
     required = {
         'version',
         'status',
@@ -164,7 +166,7 @@ def validate_checkpoint(
     if graph.is_symlink() or not graph.is_file() or graph.stat().st_size != record['graph_bytes']:
         raise ValueError('Checkpoint graph file changed')
     for name, field in (('report.json', 'report_sha256'), ('worker-input.json', 'request_sha256')):
-        if rb.hash_file(attempt / name) != record[field]:
+        if hash_file(attempt / name) != record[field]:
             raise ValueError(f'Checkpoint {name} digest changed')
     if not isinstance(record['source_hashes'], dict) or any(
         record['source_hashes'].get(name) != value for name, value in graph_source_hashes().items()
@@ -172,8 +174,8 @@ def validate_checkpoint(
         raise ValueError('Checkpoint extraction/join source hashes changed')
     if record['sampling_signature'] != sampling_signature():
         raise ValueError('Checkpoint elevation math changed')
-    report = rb.read_json(attempt / 'report.json')
-    request = rb.read_json(attempt / 'worker-input.json')
+    report = read_json(attempt / 'report.json')
+    request = read_json(attempt / 'worker-input.json')
     _sampling_provenance(report)
     _compatible_report(report, region, options)
     if request.get('region') != report['region']:
@@ -216,7 +218,7 @@ def restore_checkpoint(
     print(f'    resume: cloning preserved graph from {source}', flush=True)
     method = _copy_graph(source, destination, min_free_disk_gib)
     print('    resume: verifying cloned graph digest', flush=True)
-    if rb.hash_file(destination) != record['graph_sha256']:
+    if hash_file(destination) != record['graph_sha256']:
         raise ValueError('Restored graph digest does not match checkpoint')
     nodes, heights, chains = _graph_counts(destination.resolve())
     if (nodes, heights, chains) != (record['unique_nodes'], record['valid_elevation_nodes'], record['joined_ways']):

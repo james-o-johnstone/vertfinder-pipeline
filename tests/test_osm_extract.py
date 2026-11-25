@@ -8,7 +8,7 @@ import osmium
 
 from tests.osm_fixtures import Collector
 from tests.test_coverage_geometry import rectangle
-from vertfinder_pipeline import osm_extract, regional_build
+from vertfinder_pipeline import files, osm_extract
 
 TIMESTAMP = '2026-10-14T20:21:12Z'
 
@@ -136,7 +136,7 @@ class OsmExtractTest(unittest.TestCase):
         polygon = self.root / 'coverage.json'
         polygon.write_text(json.dumps(self.coverage))
         osm_extract.prepare_osm_extract([self.source], self.output, polygon, 0, TIMESTAMP, 0)
-        real_hash = regional_build.hash_file
+        real_hash = files.hash_file
         changed = False
 
         def change_coverage(path):
@@ -172,7 +172,7 @@ class OsmExtractTest(unittest.TestCase):
     def test_source_replaced_between_header_and_hash_cannot_forge_snapshot(self):
         replacement = self.root / 'replacement.osm.pbf'
         write_pbf(replacement, self.nodes, self.ways, timestamp='2026-10-13T20:21:12Z')
-        real_hash = regional_build.hash_file
+        real_hash = files.hash_file
         changed = False
 
         def replace_source(path):

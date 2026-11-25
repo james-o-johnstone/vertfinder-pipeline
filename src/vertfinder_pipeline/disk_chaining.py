@@ -10,7 +10,7 @@ import numpy as np
 
 from .disk_graph import GraphStore, pack_nodes, unpack_nodes
 from .models import SourcePart, Way
-from .way_chaining import _compatible, _id_key, _Section, _source_sections, source_properties
+from .way_chaining import Section, compatible_ends, id_key, source_properties, source_sections
 
 
 def _schema(store: GraphStore) -> None:
@@ -44,7 +44,7 @@ def _schema(store: GraphStore) -> None:
 
 
 def _identity(identifier: object) -> tuple[str, int, int, str]:
-    kind, value = _id_key(identifier)
+    kind, value = id_key(identifier)
     return json.dumps(int(value) if kind == 0 else value), kind, value if kind == 0 else 0, value if kind else ''
 
 
@@ -132,7 +132,7 @@ def _canonical_sources(store: GraphStore) -> None:
                     ],
                 }
             )
-        for section in _source_sections(ways):
+        for section in source_sections(ways):
             nodes = [originals[int(n)] for n in section.nodes]
             store.db.execute(
                 'INSERT INTO sources(way_key,lo,hi,nodes,tags,pavement) VALUES (?,?,?,?,?,?)',
@@ -206,11 +206,11 @@ def _split_sections(store: GraphStore) -> None:
     store.db.commit()
 
 
-def _section(store: GraphStore, identifier: int) -> _Section:
+def _section(store: GraphStore, identifier: int) -> Section:
     key, lo, hi, blob, tags, pavement, overlapping = store.db.execute(
         'SELECT way_key,lo,hi,nodes,tags,pavement,overlapping FROM sections WHERE id=?', (identifier,)
     ).fetchone()
-    return _Section(
+    return Section(
         json.loads(key),
         lo,
         hi,
@@ -223,7 +223,7 @@ def _section(store: GraphStore, identifier: int) -> _Section:
 
 def _continuations(store: GraphStore) -> int:
     @lru_cache(maxsize=4096)
-    def load(identifier: int) -> _Section:
+    def load(identifier: int) -> Section:
         return _section(store, identifier)
 
     maximum = 0
@@ -235,7 +235,7 @@ def _continuations(store: GraphStore) -> int:
         for port in ports:
             first, side = load(port // 2), port % 2
             compatible = [
-                other for other in ports if other != port and _compatible(first, side, load(other // 2), other % 2)
+                other for other in ports if other != port and compatible_ends(first, side, load(other // 2), other % 2)
             ]
             original = [other for other in compatible if load(other // 2).way_id == first.way_id]
             other: int | None = None
@@ -323,7 +323,7 @@ def _assemble(store: GraphStore) -> tuple[int, int]:
             if other is None:
                 break
             port = other
-        base = min((p['way_id'] for p in parts), key=_id_key)
+        base = min((p['way_id'] for p in parts), key=id_key)
         trace = [[p['way_id'], p['source_start'], p['source_end'], p['reversed']] for p in parts]
         store.db.execute(
             'INSERT INTO chains(base_key,kind,number,text,nodes,parts,trace) VALUES (?,?,?,?,?,?,?)',
@@ -350,7 +350,7 @@ def iter_chains(store: GraphStore) -> Iterator[Way]:
     def compare(first: str, second: str) -> int:
         def key(encoded: str) -> tuple[tuple[object, ...], ...]:
             return tuple(
-                (_id_key(identifier), start, end, reverse) for identifier, start, end, reverse in json.loads(encoded)
+                (id_key(identifier), start, end, reverse) for identifier, start, end, reverse in json.loads(encoded)
             )
 
         a, b = key(first), key(second)
