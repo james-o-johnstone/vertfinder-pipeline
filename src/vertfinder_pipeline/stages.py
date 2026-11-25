@@ -195,15 +195,19 @@ def merge(regions: Sequence[JsonObject], output: Path, staging: Path) -> JsonObj
     return _timed(lambda: merge_databases(regions, output, staging))
 
 
-def places(merged: Path, output: Path, osm_files: Sequence[Path]) -> JsonObject:
+def places(merged: Path, output: Path, osm_files: Sequence[Path], wikidata_cache: Path | None = None) -> JsonObject:
     def run() -> JsonObject:
         shutil.copyfile(merged, output)
         if not osm_files:
             return {'places': 'skipped'}
+        from .hubs import build_hubs
         from .places import annotate_places
 
         climbs, placed = annotate_places(output, osm_files)
-        return {'places': 'annotated', 'climbs': climbs, 'placed': placed}
+        record: JsonObject = {'places': 'annotated', 'climbs': climbs, 'placed': placed}
+        if wikidata_cache is not None:
+            record['hubs'] = build_hubs(output, osm_files, wikidata_cache)
+        return record
 
     return _timed(run)
 
@@ -372,10 +376,11 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument('--output', type=Path, required=True)
     sub.add_argument('--staging', type=Path, required=True)
 
-    sub = command('places', lambda a: places(a.merged, a.output, a.osm_file))
+    sub = command('places', lambda a: places(a.merged, a.output, a.osm_file, a.wikidata_cache))
     sub.add_argument('--merged', type=Path, required=True)
     sub.add_argument('--output', type=Path, required=True)
     sub.add_argument('--osm-file', type=Path, action='append', default=[])
+    sub.add_argument('--wikidata-cache', type=Path)
 
     sub = command(
         'report',

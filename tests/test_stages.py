@@ -174,6 +174,27 @@ class StagesTest(unittest.TestCase):
             self.assertEqual(db.execute('SELECT count(*) FROM climb_places').fetchone()[0], 1)
         self.assertEqual(json.loads((self.root / 'p.json').read_text())['placed'], 1)
 
+    def test_places_with_wikidata_cache_writes_hubs(self):
+        source = write_region(self.root / 'hubbed.osm.pbf', place='Westbury')
+        directory, _ = self.region('hubbed', source)
+        output = self.root / 'hubbed-out.db'
+        run(
+            'places',
+            '--merged',
+            directory / 'climbs.db',
+            '--output',
+            output,
+            '--osm-file',
+            source,
+            '--wikidata-cache',
+            self.root / 'wikidata.json',
+            '--record',
+            self.root / 'p.json',
+        )
+        self.assertEqual(json.loads((self.root / 'p.json').read_text())['hubs'], 0)
+        with closing(sqlite3.connect(output)) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM hubs').fetchone()[0], 0)
+
     def test_places_without_osm_files_only_copies(self):
         directory, _ = self.region('plain', write_region(self.root / 'plain.osm.pbf'))
         output = self.root / 'plain-out.db'
