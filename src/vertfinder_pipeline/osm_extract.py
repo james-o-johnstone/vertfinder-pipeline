@@ -1,7 +1,6 @@
+"""Whole-way OSM extracts for a coverage polygon, and raw highway merges of overlapping sources."""
+
 import functools
-import hashlib
-import importlib.metadata
-import json
 import sys
 import tempfile
 import time
@@ -10,22 +9,20 @@ from pathlib import Path
 from typing import Any
 
 import osmium
-from shapely.geometry import LineString, Point
+import shapely
+from shapely.geometry import LineString, Point, shape
+from shapely.geometry.base import BaseGeometry
 from shapely.prepared import PreparedGeometry, prep
 
-from .coverage_geometry import Geometry
 from .files import (
-    atomic_json,
     check_disk,
-    exclusive_lock,
     hash_file,
     peak_rss_bytes,
     read_json,
-    report_digest,
     validate_output_paths,
 )
 from .models import JsonObject
-from .osm_acquisition import osm_timestamp
+from .osm_acquisition import osm_timestamp_or_none
 from .validation import is_finite, validate_coverage
 
 type WayContent = tuple[int, tuple[int, ...], dict[str, str], list[tuple[float, float]]]
@@ -66,27 +63,20 @@ def _way_content(way: Any, with_coordinates: bool) -> WayContent:
     return (way.version, tuple(node.ref for node in way.nodes), dict(way.tags), coordinates)
 
 
+def _coverage_shape(value: JsonObject) -> BaseGeometry:
+    if value['type'] == 'FeatureCollection':
+        parts = [shape(feature['geometry']) for feature in value['features']]
+    else:
+        parts = [shape(value['geometry'] if value['type'] == 'Feature' else value)]
+    if not parts or not all(
+        part.is_valid and not part.is_empty and part.geom_type in ('Polygon', 'MultiPolygon') for part in parts
+    ):
+        raise ValueError('Nonempty valid polygon coverage is required')
+    return shapely.union_all(parts)
+
+
 def _copies(group: Sequence[Any]) -> list[Any]:
     return [item for item in group if item is not None]
-
-
-def extract_fingerprint(
-    source_hashes: dict[str, str], coverage: Any, context_degrees: float, timestamp: str, all_highways: bool = False
-) -> str:
-    configuration = {
-        'source_sha256': source_hashes,
-        'coverage': coverage,
-        'context_degrees': context_degrees,
-        'all_highways': all_highways,
-        'osm_timestamp': timestamp,
-        'python': sys.version,
-        'versions': {name: importlib.metadata.version(name) for name in ('osmium', 'shapely')},
-        'code': {
-            name: hash_file(Path(__file__).with_name(name))
-            for name in ('osm_extract.py', 'coverage_geometry.py', 'osm_acquisition.py')
-        },
-    }
-    return hashlib.sha256(json.dumps(configuration, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
 class _Recipe:
@@ -124,37 +114,11 @@ class _Recipe:
     def source_hashes(self) -> dict[str, str]:
         return {str(source): hash_file(source) for source in self.sources}
 
-    def fingerprint(self, hashes: dict[str, str], timestamp: str) -> str:
-        return extract_fingerprint(hashes, self.coverage, self.context_degrees, timestamp, self.all_highways)
-
-    def timestamps_match(self, timestamp: str) -> bool:
-        return all(osm_timestamp(source) == timestamp for source in self.sources)
+    def timestamps_match(self, timestamp: str | None) -> bool:
+        return all(osm_timestamp_or_none(source) == timestamp for source in self.sources)
 
     def coverage_unchanged(self) -> bool:
         return not self.coverage_path or read_json(self.coverage_path) == self.coverage
-
-
-def _reusable_report(
-    recipe: _Recipe, output: Path, report_path: Path, hashes: dict[str, str], timestamp: str, fingerprint: str
-) -> JsonObject:
-    report: JsonObject = read_json(report_path)
-    if (
-        report.get('status') == 'completed'
-        and report.get('fingerprint') == fingerprint
-        and report.get('report_sha256') == report_digest(report)
-        and report.get('sources') == hashes
-        and report.get('osm_timestamp') == timestamp
-        and report.get('coverage') == recipe.coverage
-        and report.get('context_degrees') == recipe.context_degrees
-        and report.get('output_sha256') == hash_file(output)
-        and osm_timestamp(output) == timestamp
-        and hashes == recipe.source_hashes()
-        and recipe.timestamps_match(timestamp)
-        and recipe.fingerprint(hashes, timestamp) == fingerprint
-        and recipe.coverage_unchanged()
-    ):
-        return {**report, 'status': 'reused'}
-    raise ValueError('Existing extract differs or is corrupt; choose a fresh output path')
 
 
 def _select_ways(
@@ -221,14 +185,15 @@ def _identity(item: Any, is_node: bool) -> tuple[Any, ...]:
 def _write_selection(
     sources: Sequence[Path],
     output: Path,
-    timestamp: str,
+    timestamp: str | None,
     nodes: set[int],
     ways: set[int],
     pool: osmium.io.ThreadPool,
     check: Callable[[], None],
 ) -> None:
     header = osmium.io.Header()
-    header.set('osmosis_replication_timestamp', timestamp)
+    if timestamp is not None:
+        header.set('osmosis_replication_timestamp', timestamp)
     with osmium.SimpleWriter(str(output), header=header, thread_pool=pool) as writer:
         for kind, wanted in ((osmium.osm.NODE, nodes), (osmium.osm.WAY, ways)):
             is_node = kind == osmium.osm.NODE
@@ -274,94 +239,77 @@ def prepare_osm_extract(
     output = Path(output_path).absolute()
     if output.suffix != '.pbf':
         raise ValueError('Output must be an .osm.pbf file')
-    report_path = output.with_name(output.name + '.report.json')
-    lock_path = output.with_name(output.name + '.lock')
-    validate_output_paths(recipe.inputs(), [output, report_path, lock_path])
-    if any(
-        path.is_symlink() or (path.exists() and path.stat().st_nlink != 1) for path in (output, report_path, lock_path)
-    ):
-        raise ValueError('Outputs must be unaliased regular files')
+    validate_output_paths(recipe.inputs(), [output])
+    if output.is_symlink() or (output.exists() and output.stat().st_nlink != 1):
+        raise ValueError('Output must be an unaliased regular file')
     output.parent.mkdir(parents=True, exist_ok=True)
-    product = None if all_highways else Geometry(recipe.coverage)
-    if product is not None and (product.is_empty() or product.geometry.geom_type not in ('Polygon', 'MultiPolygon')):
-        raise ValueError('Nonempty polygon coverage is required')
-    with exclusive_lock(lock_path, 'Another OSM extraction is active'):
-        timestamps = [osm_timestamp(source) for source in recipe.sources]
-        timestamp = expected_timestamp or timestamps[0]
-        if any(item != timestamp for item in timestamps):
-            raise ValueError('Source OSM timestamp mismatch')
-        started = time.monotonic()
-        hashes = recipe.source_hashes()
+    product = None if all_highways else _coverage_shape(recipe.coverage)
+    timestamps = {osm_timestamp_or_none(source) for source in recipe.sources}
+    if len(timestamps) != 1:
+        raise ValueError('Source OSM timestamp mismatch')
+    timestamp = timestamps.pop()
+    if expected_timestamp is not None and timestamp != expected_timestamp:
+        raise ValueError(f'Source OSM timestamp {timestamp} does not match {expected_timestamp}')
+    started = time.monotonic()
+    hashes = recipe.source_hashes()
+    if not recipe.timestamps_match(timestamp):
+        raise ValueError('Source OSM timestamp changed during verification')
+    check = functools.partial(check_disk, output.parent, min_free_disk_gib)
+    check()
+    pool = osmium.io.ThreadPool(4)
+    with tempfile.TemporaryDirectory(prefix=f'.{output.stem}-', dir=output.parent) as directory:
+        scratch = Path(directory)
+        context_shape: PreparedGeometry[Any] | None = None
+        if product is not None:
+            context = product.buffer(recipe.context_degrees, quad_segs=8)
+            if context.bounds[0] < -180 or context.bounds[2] > 180:
+                raise ValueError('Dateline-crossing context is not supported')
+            context_shape = prep(context)
+        selected, references, duplicates = _select_ways(recipe, context_shape, scratch, pool, check)
+        selected_count, reference_count = len(selected), len(references)
+        temporary = scratch / 'prepared.osm.pbf'
+        print(
+            f'extract: writing {selected_count:,} ways and {reference_count:,} referenced nodes',
+            file=sys.stderr,
+            flush=True,
+        )
+        _write_selection(
+            recipe.sources,
+            temporary,
+            timestamp,
+            references,
+            selected,
+            pool,
+            check,
+        )
+        if hashes != recipe.source_hashes():
+            raise ValueError('Source changed during extraction')
         if not recipe.timestamps_match(timestamp):
-            raise ValueError('Source OSM timestamp changed during verification')
-        fingerprint = recipe.fingerprint(hashes, timestamp)
+            raise ValueError('Source OSM timestamp changed during extraction')
         if not recipe.coverage_unchanged():
             raise ValueError('Coverage changed during extraction')
-        if output.exists():
-            return _reusable_report(recipe, output, report_path, hashes, timestamp, fingerprint)
-        if report_path.exists():
-            raise ValueError('Existing report without extract; choose a fresh output path')
-        check = functools.partial(check_disk, output.parent, min_free_disk_gib)
+        report: JsonObject = {
+            'status': 'completed',
+            'sources': hashes,
+            'osm_timestamp': timestamp,
+            'coverage': recipe.coverage,
+            'context_degrees': recipe.context_degrees,
+            'selected_ways': selected_count,
+            'written_nodes': reference_count,
+            'duplicate_selected_ways': duplicates,
+            'output_sha256': hash_file(temporary),
+            'output_bytes': temporary.stat().st_size,
+            'elapsed_seconds': round(time.monotonic() - started, 3),
+            'peak_rss_bytes': peak_rss_bytes(),
+            'selection_mode': 'all_highways' if all_highways else 'polygon_context',
+            'selection': (
+                'All input highway ways and referenced nodes'
+                if all_highways
+                else 'Whole highway ways intersecting buffered coverage, including segment crossings'
+            ),
+            'coverage_status': 'not_declared' if all_highways else 'declared_not_certified',
+            'boundary_chain_status': 'not_certified',
+        }
         check()
-        pool = osmium.io.ThreadPool(4)
-        with tempfile.TemporaryDirectory(prefix=f'.{output.stem}-', dir=output.parent) as directory:
-            scratch = Path(directory)
-            context_shape: PreparedGeometry[Any] | None = None
-            if product is not None:
-                context = product.buffer(recipe.context_degrees)
-                if context.geometry.bounds[0] < -180 or context.geometry.bounds[2] > 180:
-                    raise ValueError('Dateline-crossing context is not supported')
-                context_shape = prep(context.geometry)
-            selected, references, duplicates = _select_ways(recipe, context_shape, scratch, pool, check)
-            selected_count, reference_count = len(selected), len(references)
-            temporary = scratch / 'prepared.osm.pbf'
-            print(
-                f'extract: writing {selected_count:,} ways and {reference_count:,} referenced nodes',
-                file=sys.stderr,
-                flush=True,
-            )
-            _write_selection(
-                recipe.sources,
-                temporary,
-                timestamp,
-                references,
-                selected,
-                pool,
-                check,
-            )
-            if hashes != recipe.source_hashes():
-                raise ValueError('Source changed during extraction')
-            if not recipe.timestamps_match(timestamp):
-                raise ValueError('Source OSM timestamp changed during extraction')
-            if not recipe.coverage_unchanged():
-                raise ValueError('Coverage changed during extraction')
-            if recipe.fingerprint(hashes, timestamp) != fingerprint:
-                raise ValueError('Producer recipe changed during extraction')
-            report: JsonObject = {
-                'status': 'completed',
-                'fingerprint': fingerprint,
-                'sources': hashes,
-                'osm_timestamp': timestamp,
-                'coverage': recipe.coverage,
-                'context_degrees': recipe.context_degrees,
-                'selected_ways': selected_count,
-                'written_nodes': reference_count,
-                'duplicate_selected_ways': duplicates,
-                'output_sha256': hash_file(temporary),
-                'output_bytes': temporary.stat().st_size,
-                'elapsed_seconds': round(time.monotonic() - started, 3),
-                'peak_rss_bytes': peak_rss_bytes(),
-                'selection_mode': 'all_highways' if all_highways else 'polygon_context',
-                'selection': (
-                    'All input highway ways and referenced nodes'
-                    if all_highways
-                    else 'Whole highway ways intersecting buffered coverage, including segment crossings'
-                ),
-                'coverage_status': 'not_declared' if all_highways else 'declared_not_certified',
-                'boundary_chain_status': 'not_certified',
-            }
-            report['report_sha256'] = report_digest(report)
-            check()
-            temporary.replace(output)
-            atomic_json(report_path, report)
-            return report
+        temporary.replace(output)
+        return report

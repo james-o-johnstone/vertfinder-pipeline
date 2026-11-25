@@ -1,3 +1,5 @@
+"""Process-group resource monitor: samples a child group's RSS and free disk and terminates it on a breach."""
+
 import math
 import os
 import shutil
@@ -43,7 +45,6 @@ def run_budgeted_child(
     command: Sequence[str],
     cwd: str | Path,
     log_path: str | Path,
-    lock_fd: int,
     *,
     min_free_disk_gib: float = 30,
     max_rss_gib: float = 6,
@@ -96,9 +97,7 @@ def run_budgeted_child(
 
     try:
         with log_path.open('x') as log:
-            child = subprocess.Popen(
-                command, cwd=cwd, stdout=log, stderr=subprocess.STDOUT, pass_fds=(lock_fd,), start_new_session=True
-            )
+            child = subprocess.Popen(command, cwd=cwd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
             result['worker_pid'] = child.pid
             while not collect(child):
                 rss = group_rss_bytes(child.pid)

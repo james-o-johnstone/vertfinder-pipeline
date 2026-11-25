@@ -1,6 +1,5 @@
-import hashlib
-import importlib.metadata
-import json
+"""Ownership audit: prove no running-eligible way or node is shared between workflow groups."""
+
 import re
 import sqlite3
 import sys
@@ -13,21 +12,22 @@ import osmium
 from . import process
 from .files import check_disk, hash_file, validate_output_paths
 from .models import JsonObject
-from .osm_acquisition import osm_timestamp
+from .osm_acquisition import osm_timestamp_or_none
 
 
-def ownership_signature() -> str:
-    value = {
-        'code': hash_file(Path(__file__)),
-        'eligibility': hash_file(Path(process.__file__)),
-        'python': sys.version,
-        'osmium': importlib.metadata.version('osmium'),
-    }
-    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+def _timestamps(groups: Sequence[JsonObject]) -> dict[str, str | None]:
+    timestamps: dict[str, str | None] = {}
+    for group in groups:
+        actual = osm_timestamp_or_none(group['osm_file'])
+        snapshot = group.get('snapshot')
+        if snapshot is not None and actual != snapshot:
+            raise ValueError(f'{group["id"]}: OSM timestamp {actual} does not match snapshot {snapshot}')
+        timestamps[group['id']] = actual
+    return timestamps
 
 
 def audit_ownership(
-    group_list: Sequence[JsonObject], database_path: str | Path, expected_timestamp: str, min_free_disk_gib: float = 30
+    group_list: Sequence[JsonObject], database_path: str | Path, min_free_disk_gib: float = 30
 ) -> JsonObject:
     if not group_list or len({group['id'] for group in group_list}) != len(group_list):
         raise ValueError('Distinct ownership groups are required')
@@ -40,12 +40,10 @@ def audit_ownership(
     validate_output_paths(paths, [database])
     if database.exists() or database.is_symlink():
         raise ValueError('Ownership database must be a fresh output')
-    if any(osm_timestamp(path) != expected_timestamp for path in paths):
-        raise ValueError('Ownership source timestamp mismatch')
+    timestamps = _timestamps(groups)
     hashes = {str(path): hash_file(path) for path in paths}
-    if any(osm_timestamp(path) != expected_timestamp for path in paths):
+    if _timestamps(groups) != timestamps:
         raise ValueError('Ownership source timestamp changed')
-    signature = ownership_signature()
     database.parent.mkdir(parents=True, exist_ok=True)
     check_disk(database.parent, min_free_disk_gib)
     pool = osmium.io.ThreadPool(4)
@@ -101,21 +99,22 @@ def audit_ownership(
                 )
             ]
             raise ValueError(f'Shared eligible {"way" if kind == 0 else "node"} {identifier}: {", ".join(owners)}')
-        counts = {group['id']: {'eligible_ways': 0, 'referenced_nodes': 0} for group in groups}
+        counts = {
+            group['id']: {'eligible_ways': 0, 'referenced_nodes': 0, 'osm_timestamp': timestamps[group['id']]}
+            for group in groups
+        }
         for number, kind, count in db.execute(
             'SELECT group_number,kind,count(*) FROM owners GROUP BY group_number,kind'
         ):
             counts[groups[number]['id']]['eligible_ways' if kind == 0 else 'referenced_nodes'] = count
     if hashes != {str(path): hash_file(path) for path in paths}:
         raise ValueError('Source changed during ownership audit')
-    if any(osm_timestamp(path) != expected_timestamp for path in paths) or ownership_signature() != signature:
-        raise ValueError('Source timestamp or eligibility code changed during audit')
+    if _timestamps(groups) != timestamps:
+        raise ValueError('Source timestamp changed during audit')
     return {
         'status': 'completed',
         'groups': counts,
         'source_hashes': hashes,
-        'osm_timestamp': expected_timestamp,
-        'eligibility_signature': signature,
         'database_sha256': hash_file(database),
         'database_bytes': database.stat().st_size,
     }

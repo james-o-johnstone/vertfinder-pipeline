@@ -14,11 +14,7 @@ COMMANDS = (
     'tiles',
     'download-elevation',
     'places',
-    'acquire-sources',
     'prepare-extract',
-    'prepare-groups',
-    'build-regions',
-    'assemble-regions',
 )
 
 
@@ -48,7 +44,7 @@ class CliTest(unittest.TestCase):
             ['process', '--osm-file', 'x', '--elevation-source', 'other'],
             ['download-elevation'],
             ['prepare-extract', '--source', 'a', '--output', 'b'],
-            ['build-regions'],
+            ['places', '--db', 'climbs.db'],
         ):
             with self.subTest(argv=argv), redirect_stderr(StringIO()), self.assertRaises(SystemExit) as raised:
                 cli.main(argv)

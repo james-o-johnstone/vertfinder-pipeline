@@ -1,4 +1,3 @@
-import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -6,16 +5,17 @@ from unittest.mock import patch
 
 import osmium
 
-from tests.osm_fixtures import Collector
-from tests.test_coverage_geometry import rectangle
+from tests.osm_fixtures import Collector, rectangle
 from vertfinder_pipeline import files, osm_extract
+from vertfinder_pipeline.osm_acquisition import osm_timestamp_or_none
 
 TIMESTAMP = '2026-10-14T20:21:12Z'
 
 
 def write_pbf(path, nodes, ways, timestamp=TIMESTAMP):
     header = osmium.io.Header()
-    header.set('osmosis_replication_timestamp', timestamp)
+    if timestamp is not None:
+        header.set('osmosis_replication_timestamp', timestamp)
     with osmium.SimpleWriter(str(path), header=header) as writer:
         for identifier, (lat, lon) in nodes.items():
             writer.add_node(osmium.osm.mutable.Node(id=identifier, version=1, location=(lon, lat)))
@@ -104,20 +104,25 @@ class OsmExtractTest(unittest.TestCase):
             self.prepare()
         self.assertFalse(self.output.exists())
 
-    def test_reuse_revalidates_source_and_output_content(self):
+    def test_rerun_overwrites_previous_output_without_sidecars(self):
         self.prepare()
-        original = self.output.read_bytes()
-        self.assertEqual(self.prepare()['status'], 'reused')
-        self.output.write_bytes(b'corrupt')
-        with self.assertRaises(ValueError):
-            self.prepare()
-        self.assertEqual(self.output.read_bytes(), b'corrupt')
-        self.output.write_bytes(original)
         self.source.unlink()
-        write_pbf(self.source, self.nodes, [(101, [1, 2], {'highway': 'path', 'name': 'Changed'})])
-        with self.assertRaises(ValueError):
-            self.prepare()
-        self.assertEqual(self.output.read_bytes(), original)
+        write_pbf(self.source, self.nodes, [(103, [5, 6], {'highway': 'path', 'name': 'Changed'})])
+        report = self.prepare()
+        self.assertEqual(report['status'], 'completed')
+        self.assertNotIn('fingerprint', report)
+        self.assertNotIn('report_sha256', report)
+        data = Collector()
+        data.apply_file(self.output)
+        self.assertEqual(data.ways[103]['tags']['name'], 'Changed')
+        self.assertEqual(sorted(path.name for path in self.root.iterdir()), ['prepared.osm.pbf', 'source.osm.pbf'])
+
+    def test_sources_without_header_timestamp_write_output_without_one(self):
+        self.source.unlink()
+        write_pbf(self.source, self.nodes, self.ways, timestamp=None)
+        report = self.prepare(timestamp=None)
+        self.assertIsNone(report['osm_timestamp'])
+        self.assertIsNone(osm_timestamp_or_none(self.output))
 
     def test_alias_and_unsorted_input_are_rejected(self):
         self.output.hardlink_to(self.source)
@@ -131,43 +136,6 @@ class OsmExtractTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '[Ss]ort'):
             self.prepare()
         self.assertFalse(self.output.exists())
-
-    def test_coverage_change_during_reuse_validation_is_rejected(self):
-        polygon = self.root / 'coverage.json'
-        polygon.write_text(json.dumps(self.coverage))
-        osm_extract.prepare_osm_extract([self.source], self.output, polygon, 0, TIMESTAMP, 0)
-        real_hash = files.hash_file
-        changed = False
-
-        def change_coverage(path):
-            nonlocal changed
-            if Path(path) == self.source and not changed:
-                changed = True
-                polygon.write_text(json.dumps(rectangle(10, 10, 11, 11)))
-            return real_hash(path)
-
-        with patch.object(osm_extract, 'hash_file', side_effect=change_coverage):
-            with self.assertRaisesRegex(ValueError, '[Cc]overage.*changed'):
-                osm_extract.prepare_osm_extract([self.source], self.output, polygon, 0, TIMESTAMP, 0)
-
-    def test_report_only_provenance_and_count_corruption_is_rejected(self):
-        self.prepare()
-        report_path = self.output.with_name(self.output.name + '.report.json')
-        original = json.loads(report_path.read_text())
-        for field, value in [
-            ('sources', {'wrong': '0' * 64}),
-            ('osm_timestamp', '1900-01-01T00:00:00Z'),
-            ('coverage', rectangle(10, 10, 11, 11)),
-            ('selected_ways', 999999),
-            ('context_degrees', 50),
-            ('written_nodes', 999999),
-        ]:
-            with self.subTest(field=field):
-                report_path.write_text(json.dumps({**original, field: value}))
-                with self.assertRaisesRegex(ValueError, 'corrupt|report|provenance'):
-                    self.prepare()
-        report_path.write_text(json.dumps(original))
-        self.assertEqual(self.prepare()['status'], 'reused')
 
     def test_source_replaced_between_header_and_hash_cannot_forge_snapshot(self):
         replacement = self.root / 'replacement.osm.pbf'
@@ -187,3 +155,44 @@ class OsmExtractTest(unittest.TestCase):
                 self.prepare()
         self.assertTrue(changed)
         self.assertFalse(self.output.exists())
+
+    def test_self_intersecting_coverage_is_rejected(self):
+        self.coverage = {'type': 'Polygon', 'coordinates': [[[-1, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]]}
+        with self.assertRaisesRegex(ValueError, 'valid polygon'):
+            self.prepare()
+        self.assertFalse(self.output.exists())
+
+    def test_invalid_feature_collection_member_is_rejected(self):
+        bowtie = {'type': 'Polygon', 'coordinates': [[[-1, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]]}
+        self.coverage = {
+            'type': 'FeatureCollection',
+            'features': [
+                {'type': 'Feature', 'properties': {}, 'geometry': rectangle(-1, -1, 1, 1)},
+                {'type': 'Feature', 'properties': {}, 'geometry': bowtie},
+            ],
+        }
+        with self.assertRaisesRegex(ValueError, 'valid polygon'):
+            self.prepare()
+        self.assertFalse(self.output.exists())
+
+    def test_feature_collection_coverage_unions_its_features(self):
+        self.coverage = {
+            'type': 'FeatureCollection',
+            'features': [
+                {'type': 'Feature', 'properties': {}, 'geometry': rectangle(-1, -1, -0.5, 1)},
+                {'type': 'Feature', 'properties': {}, 'geometry': rectangle(0.5, 0.5, 2.5, 2.5)},
+            ],
+        }
+        self.prepare()
+        data = Collector()
+        data.apply_file(self.output)
+        self.assertEqual(set(data.ways), {101, 103})
+
+    def test_context_buffer_adds_nearby_ways(self):
+        self.coverage = rectangle(-1, -1, 0.9, 0.9)
+        osm_extract.prepare_osm_extract(
+            [self.source], self.output, self.coverage, context_degrees=0.2, min_free_disk_gib=0
+        )
+        data = Collector()
+        data.apply_file(self.output)
+        self.assertEqual(set(data.ways), {101, 102, 103})

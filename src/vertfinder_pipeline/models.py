@@ -1,3 +1,5 @@
+"""Shared types for ways, source parts, segments and tile features."""
+
 from collections.abc import Sequence
 from typing import Any, Literal, NotRequired, Protocol, TypedDict
 

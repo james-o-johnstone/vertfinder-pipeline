@@ -1,13 +1,11 @@
-import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.osm_fixtures import Collector
-from tests.test_coverage_geometry import rectangle
+from tests.osm_fixtures import Collector, rectangle
 from tests.test_osm_extract import TIMESTAMP, write_pbf
-from vertfinder_pipeline import files, osm_extract
+from vertfinder_pipeline import osm_extract
 
 
 class RawSourceMergeTest(unittest.TestCase):
@@ -50,17 +48,18 @@ class RawSourceMergeTest(unittest.TestCase):
         self.assertEqual(report['coverage_status'], 'not_declared')
         self.assertEqual(report['selected_ways'], 4)
 
-    def test_identical_sources_deduplicate_and_verify_reuse(self):
+    def test_identical_sources_deduplicate(self):
         other = self.root / 'other.osm.pbf'
         other.write_bytes(self.source.read_bytes())
         report = self.prepare([self.source, other])
         self.assertEqual(report['duplicate_selected_ways'], 4)
-        self.assertEqual(self.prepare([self.source, other])['status'], 'reused')
-        path = self.output.with_name(self.output.name + '.report.json')
-        report['written_nodes'] = 999
-        path.write_text(json.dumps(report))
-        with self.assertRaises(ValueError):
-            self.prepare([self.source, other])
+
+    def test_sources_with_different_header_timestamps_are_rejected(self):
+        other = self.root / 'other.osm.pbf'
+        write_pbf(other, self.nodes, self.ways, timestamp='2026-10-13T20:21:12Z')
+        with self.assertRaisesRegex(ValueError, 'timestamp'):
+            osm_extract.prepare_osm_extract([self.source, other], self.output, min_free_disk_gib=0, all_highways=True)
+        self.assertFalse(self.output.exists())
 
     def test_conflicting_node_copy_is_detected_without_geometry_lookup(self):
         other = self.root / 'other.osm.pbf'
@@ -84,25 +83,4 @@ class RawSourceMergeTest(unittest.TestCase):
         for options in ({'coverage': rectangle(-1, -1, 1, 1)}, {'context_degrees': 0.05}):
             with self.subTest(options=options), self.assertRaises(ValueError):
                 self.prepare(**options)
-        self.assertFalse(self.output.exists())
-
-    def test_recipe_edit_during_extraction_cannot_promote_output(self):
-        original = files.hash_file
-        source_reads = 0
-        changed = False
-
-        def hash_recipe(path):
-            nonlocal source_reads, changed
-            digest = original(path)
-            if Path(path) == self.source:
-                source_reads += 1
-                if source_reads == 2:
-                    changed = True
-            if changed and Path(path).name == 'osm_extract.py':
-                return 'f' * 64
-            return digest
-
-        with patch('vertfinder_pipeline.osm_extract.hash_file', side_effect=hash_recipe):
-            with self.assertRaisesRegex(ValueError, '[Pp]roducer|recipe'):
-                self.prepare()
         self.assertFalse(self.output.exists())

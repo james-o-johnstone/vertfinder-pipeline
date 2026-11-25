@@ -1,3 +1,5 @@
+"""Validate built climb databases, way GeoJSON and PMTiles, and hash artifacts for reports."""
+
 import hashlib
 import json
 import sqlite3
@@ -250,7 +252,8 @@ def validate_attempt(attempt_dir: str | Path, report: JsonObject) -> JsonObject:
     if any(result[key] != report.get(key) for key in result) or empty != (result['hill_count'] == 0):
         raise ValueError('Report counts/tile status disagree')
     if empty:
-        if (attempt / 'gradients.pmtiles').exists():
+        tiles = attempt / 'gradients.pmtiles'
+        if tiles.is_symlink() or (tiles.exists() and (not tiles.is_file() or tiles.stat().st_size)):
             raise ValueError('Empty attempt must not contain PMTiles')
     else:
         checked = subprocess.run(

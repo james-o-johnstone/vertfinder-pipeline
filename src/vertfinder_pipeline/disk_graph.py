@@ -1,3 +1,5 @@
+"""SQLite-backed graph store: eligible ways and node coordinates extracted from OSM, with heights attached read-only."""
+
 import array
 import json
 import shutil
@@ -11,6 +13,7 @@ import osmium
 
 from . import process
 from .models import Bounds, Way
+from .options import BUILD_OPTIONS
 
 type NodeCoordinates = tuple[float, float, float | None]
 
@@ -26,26 +29,41 @@ def unpack_nodes(blob: bytes) -> array.array[int]:
 
 
 class GraphStore(AbstractContextManager['GraphStore', None]):
-    def __init__(self, path: str | Path, *, batch_size: int = 4096, min_free_disk_gib: float = 30) -> None:
+    def __init__(
+        self,
+        path: str | Path,
+        *,
+        batch_size: int = 4096,
+        min_free_disk_gib: float = 30,
+        readonly: bool = False,
+        heights: str | Path | None = None,
+    ) -> None:
         if type(batch_size) is not int or batch_size < 1:
             raise ValueError('batch_size must be positive')
         self.path = Path(path)
         self.batch_size = batch_size
         self.min_free_disk_gib = min_free_disk_gib
-        self.db = sqlite3.connect(self.path)
-        self.db.execute('PRAGMA cache_size=-32768')
+        self.heights = heights is not None
+        if readonly:
+            self.db = sqlite3.connect(f'{self.path.resolve().as_uri()}?mode=ro', uri=True)
+        else:
+            self.db = sqlite3.connect(self.path)
+        self.db.execute(f'PRAGMA cache_size=-{BUILD_OPTIONS["sqlite_cache_kib"]}')
         self.db.execute('PRAGMA temp_store=FILE')
         self.db.execute('PRAGMA mmap_size=0')
-        self.db.execute('PRAGMA journal_mode=DELETE')
-        self.db.executescript("""
-            CREATE TABLE IF NOT EXISTS raw_ways (
-                id INTEGER PRIMARY KEY, tags TEXT NOT NULL, pavement INTEGER NOT NULL, nodes BLOB NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS nodes (
-                id INTEGER PRIMARY KEY, latitude REAL CHECK(latitude BETWEEN -90 AND 90),
-                longitude REAL CHECK(longitude BETWEEN -180 AND 180), elevation REAL
-            );
-        """)
+        if not readonly:
+            self.db.execute('PRAGMA journal_mode=DELETE')
+            self.db.executescript("""
+                CREATE TABLE IF NOT EXISTS raw_ways (
+                    id INTEGER PRIMARY KEY, tags TEXT NOT NULL, pavement INTEGER NOT NULL, nodes BLOB NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS nodes (
+                    id INTEGER PRIMARY KEY, latitude REAL CHECK(latitude BETWEEN -90 AND 90),
+                    longitude REAL CHECK(longitude BETWEEN -180 AND 180)
+                );
+            """)
+        if heights is not None:
+            self.db.execute('ATTACH DATABASE ? AS heights', (f'{Path(heights).resolve().as_uri()}?mode=ro',))
         self.operations = 0
         self.last_progress = time.monotonic()
 
@@ -71,10 +89,14 @@ class GraphStore(AbstractContextManager['GraphStore', None]):
         for start in range(0, len(refs), 500):
             batch = refs[start : start + 500]
             marks = ','.join('?' for _ in batch)
+            elevation, join = (
+                ('h.elevation', 'LEFT JOIN heights.heights h ON h.id=n.id') if self.heights else ('NULL', '')
+            )
             result.update(
-                (n, (lat, lon, elevation))
-                for n, lat, lon, elevation in self.db.execute(
-                    f'SELECT id,latitude,longitude,elevation FROM nodes WHERE id IN ({marks}) AND latitude IS NOT NULL',
+                (n, (lat, lon, height))
+                for n, lat, lon, height in self.db.execute(
+                    f'SELECT n.id,n.latitude,n.longitude,{elevation} FROM nodes n {join} '
+                    f'WHERE n.id IN ({marks}) AND n.latitude IS NOT NULL',
                     batch,
                 )
             )
@@ -124,11 +146,6 @@ class GraphStore(AbstractContextManager['GraphStore', None]):
                     for lo, hi, slo, shi in ranges
                 ],
             }
-
-    def iter_node_batches(self) -> Iterator[list[tuple[int, float, float]]]:
-        cursor = self.db.execute('SELECT id,latitude,longitude FROM nodes WHERE latitude IS NOT NULL ORDER BY id')
-        while batch := cursor.fetchmany(self.batch_size):
-            yield batch
 
 
 def extract_graph(osm_file: str | Path, store: GraphStore, *, bbox: Bounds | None = None) -> dict[str, int]:

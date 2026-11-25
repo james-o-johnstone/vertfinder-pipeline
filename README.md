@@ -28,10 +28,10 @@ from OpenStreetMap, as provided for in section 4.6 of the Open Database License.
 
 ## Setup
 
-Runs on Linux and macOS; the regional builds rely on POSIX file locks and process groups.
-Requires [uv](https://docs.astral.sh/uv/), which installs Python 3.13 and the locked
-dependencies, plus [tippecanoe](https://github.com/felt/tippecanoe) for map tiles.
-Regional builds also need Node.js 22 to validate PMTiles; `.tool-versions` pins it for
+Runs on Linux and macOS; the workflow relies on POSIX process groups.
+Requires [uv](https://docs.astral.sh/uv/), which installs Python 3.13, Snakemake and the
+locked dependencies, plus [tippecanoe](https://github.com/felt/tippecanoe) for map tiles.
+The workflow also needs Node.js 22 to validate PMTiles; `.tool-versions` pins it for
 [asdf](https://asdf-vm.com/) users.
 
 ```bash
@@ -44,8 +44,8 @@ npm ci
 Download an extract, for example from [Geofabrik](https://download.geofabrik.de/), then:
 
 ```bash
-uv run vertfinder-pipeline process --osm-file bristol-latest.osm.pbf --output-dir build
-uv run vertfinder-pipeline places --db build/climbs.db --osm-file bristol-latest.osm.pbf
+uv run vertfinder-pipeline process --osm-file extract.osm.pbf --output-dir build
+uv run vertfinder-pipeline places --db build/climbs.db --osm-file extract.osm.pbf
 uv run vertfinder-pipeline tiles --output-dir build
 tippecanoe -o build/gradients.pmtiles -Z10 -z16 --layer=gradients build/gradients-ways.geojson
 ```
@@ -56,14 +56,15 @@ GLO-30. Missing coverage fails rather than falling back silently. Run
 `uv run vertfinder-pipeline --help` for every command, and `COMMAND --help` for its options.
 Add `--debug` before the command to print a full traceback when a command fails.
 
-For countries or several regions, use the disk-backed [regional builds](docs/regional-builds.md)
-and [assembly](docs/regional-assembly.md). They fingerprint the package files and refuse to
-write over the source tree, so run them (and `prepare-groups`) from a git checkout:
+For countries or several regions, describe the sources and groups in a YAML config and run
+the [Snakemake workflow](docs/workflow.md). It downloads pinned extracts, builds each group on
+disk and combines them into a deployable `results/combined/`:
 
 ```bash
-uv run vertfinder-pipeline build-regions --manifest MANIFEST
-uv run vertfinder-pipeline assemble-regions --manifest MANIFEST
+uv run snakemake --cores 4 --configfile config/config.yaml
 ```
+
+Rerunning the command rebuilds only what changed.
 
 ## Development
 
@@ -73,7 +74,7 @@ uv run ruff check . && uv run ruff format --check .
 uv run mypy
 ```
 
-Run the tests inside a git checkout with tippecanoe and Node.js installed. CI runs all
+Run the tests with tippecanoe and Node.js installed (`npm ci`). CI runs all
 three checks on every pull request. To run them before each commit, install the hooks:
 
 ```bash
@@ -85,10 +86,8 @@ uvx pre-commit install
 | Guide | Contents |
 |---|---|
 | [Processing and eligibility](docs/processing.md) | Elevation sources, climb shape, joining and trail rules, outputs |
-| [OSM inputs](docs/osm-inputs.md) | Pinned downloads, whole-way extracts and merging overlapping sources |
-| [Processing groups](docs/processing-groups.md) | Graph-disjoint grouping and ownership validation |
-| [Regional builds](docs/regional-builds.md) | Disk-backed builds, resource limits, validation, reuse and checkpoints |
-| [Regional assembly](docs/regional-assembly.md) | Combining validated regional databases and tiles |
+| [Workflow](docs/workflow.md) | Config, groups and snapshots, outputs, reruns, memory and disk limits |
+| [OSM inputs](docs/osm-inputs.md) | Whole-way extracts and merging overlapping sources by hand |
 
 ## Licences
 

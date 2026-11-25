@@ -81,7 +81,7 @@ class CopernicusSamplingTest(unittest.TestCase):
         self.cache = Path(self.tmp.name)
 
     def sample(self, lat, lon):
-        return sources.lookup_copernicus_elevations(np.array(lat), np.array(lon), self.cache)
+        return sources.CopernicusSampler(self.cache).sample(np.array(lat), np.array(lon))
 
     def test_bilinear_midpoint_and_zero_pixel(self):
         write_tile(self.cache)
@@ -188,7 +188,7 @@ class CopernicusDownloadTest(unittest.TestCase):
             'vertfinder_pipeline.elevation_sources.requests.get',
             side_effect=AssertionError('prefetch missed boundary tile'),
         ):
-            heights = sources.lookup_copernicus_elevations([51.0, 51.75], [-2.5, -2.1], self.cache)
+            heights = sources.CopernicusSampler(self.cache).sample([51.0, 51.75], [-2.5, -2.1])
         np.testing.assert_allclose(heights, [10, 12], atol=1e-5)
 
     def test_invalid_downloads_never_become_cache_entries(self):

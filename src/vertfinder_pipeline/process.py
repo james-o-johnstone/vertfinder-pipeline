@@ -4,15 +4,14 @@ Vertfinder climb processor
 Finds running climbs in an OSM extract and writes them to climbs.db, then builds
 per-way map tiles from that database.
 
-    vertfinder-pipeline process --osm-file bristol-latest.osm.pbf --output-dir build
+    vertfinder-pipeline process --osm-file extract.osm.pbf --output-dir build
     vertfinder-pipeline tiles --output-dir build
     tippecanoe -o build/gradients.pmtiles -Z10 -z16 --layer=gradients build/gradients-ways.geojson
 
 Elevation tiles are fetched on demand. Prefetch them for an area with
-`vertfinder-pipeline download-elevation --bbox W S E N`. Use `build-regions` for large areas.
+`vertfinder-pipeline download-elevation --bbox W S E N`. Use the Snakemake workflow (docs/workflow.md) for large areas.
 """
 
-import array
 import json
 import math
 import sqlite3
@@ -21,18 +20,14 @@ from collections.abc import Iterable, Sequence
 from contextlib import closing
 from pathlib import Path
 
-import numpy as np
-import osmium
 from tqdm import tqdm
 
-from .elevation_sources import download_copernicus_tiles, lookup_copernicus_elevations
+from .elevation_sources import download_copernicus_tiles
 from .files import validate_output_paths
 from .gap_model import gap_dist
 from .models import (
     Bounds,
     Coordinate,
-    Float32Array,
-    Float64Array,
     Floats,
     SegmentFeature,
     StoredSegment,
@@ -42,7 +37,7 @@ from .models import (
     Way,
     WayId,
 )
-from .way_chaining import chain_ways, slice_source_parts, source_properties
+from .way_chaining import slice_source_parts, source_properties
 
 # ── Config ─────────────────────────────────────────────────────────────────────
 
@@ -184,178 +179,6 @@ def download_elevation(
     if source == 'copernicus':
         return download_copernicus_tiles(bounds, cache_dir)
     raise ValueError(f'Unknown elevation source: {source}')
-
-
-def lookup_elevations(
-    node_lat: Floats, node_lon: Floats, source: str | None = None, cache_dir: Path | None = None
-) -> Float32Array:
-    source = source or DEFAULT_ELEVATION_SOURCE
-    from .elevation_sources import default_cache, make_sampler
-
-    cache_dir = cache_dir if cache_dir is not None else default_cache(source)
-    if source == 'viewfinder':
-        print(f'[elev] Viewfinder Panoramas 1 arcsecond; bilinear sampling; cache: {cache_dir}')
-        return make_sampler(source, cache_dir).sample(node_lat, node_lon)
-    if source == 'copernicus':
-        return lookup_copernicus_elevations(node_lat, node_lon, cache_dir)
-    raise ValueError(f'Unknown elevation source: {source}')
-
-
-# ── Parse OSM ways ─────────────────────────────────────────────────────────────
-
-
-class WayHandler(osmium.SimpleHandler):
-    """Collects way metadata plus each way's raw (OSM node id, lat, lon) list.
-
-    The per-way list is a plain list of node values
-    (cheap to build inside osmium's per-way callback), rather than writing node-by-node
-    into shared cross-way buffers as ways stream by: building shared array.array buffers
-    with tens of thousands of small .extend() calls interleaved with osmium's own C
-    callback traffic measured ~2x higher RSS than this deferred approach, even though the
-    final data held is smaller either way. extract_ways() does the flatten-and-dedupe
-    pass in one bulk sweep after parsing finishes, outside the osmium callback entirely.
-    """
-
-    def __init__(self, bbox: Bounds | None = None) -> None:
-        super().__init__()
-        self.ways: list[Way] = []
-        self.raw_nodes: list[list[tuple[int, float, float]]] = []
-        self.bbox = bbox
-        self._seen = 0
-
-    def way(self, w: osmium.osm.Way) -> None:
-        hw = w.tags.get('highway')
-        if hw not in HIGHWAY_TYPES or not is_runnable_way(w.tags):
-            return
-        nodes: list[tuple[int, float, float]] = []
-        ranges: list[tuple[int, int, int, int]] = []
-        last_ordinal: int | None = None
-        run_start = run_source_start = 0
-        for ordinal, n in enumerate(w.nodes):
-            if not n.location.valid():
-                continue
-            lat, lon = n.location.lat, n.location.lon
-            if self.bbox:
-                west, south, east, north = self.bbox
-                if not (south <= lat <= north and west <= lon <= east):
-                    continue
-            if last_ordinal is None:
-                run_source_start = ordinal
-            elif ordinal != last_ordinal + 1:
-                if len(nodes) - 1 > run_start:
-                    ranges.append((run_start, len(nodes) - 1, run_source_start, last_ordinal))
-                run_start = len(nodes)
-                run_source_start = ordinal
-            nodes.append((n.ref, lat, lon))
-            last_ordinal = ordinal
-        if len(nodes) < 2 or last_ordinal is None:
-            return
-        if len(nodes) - 1 > run_start:
-            ranges.append((run_start, len(nodes) - 1, run_source_start, last_ordinal))
-        source_tags = {
-            key: value
-            for key, value in dict(w.tags).items()
-            if key in SOURCE_TAG_KEYS or key.startswith(SOURCE_TAG_PREFIXES)
-        }
-        highway = highway_of(w.tags)
-        if highway is None:
-            return
-        source_tags['highway'] = highway
-        pavement = has_pavement(w.tags)
-        self.ways.append(
-            {
-                'id': w.id,
-                'name': w.tags.get('name') or '',
-                'highway': highway,
-                'nodes': [],
-                'pavement': pavement,
-                'source_parts': [
-                    {
-                        'way_id': w.id,
-                        'start': start,
-                        'end': end,
-                        'source_start': source_start,
-                        'source_end': source_end,
-                        'reversed': False,
-                        'tags': source_tags,
-                        'pavement': pavement,
-                    }
-                    for start, end, source_start, source_end in ranges
-                ],
-            }
-        )
-        self.raw_nodes.append(nodes)
-        self._seen += 1
-        if self._seen % 100_000 == 0:
-            print(f'    {self._seen:,} ways read…', end='\r', flush=True)
-
-
-def _parse_ways(osm_file: Path, bbox: Bounds | None) -> WayHandler:
-    """Parse with progressively less memory-hungry node indexes, ending with a disk-backed one."""
-    errors: list[str] = []
-    for index in ('flex_mem', 'sparse_mem_array', 'dense_file_array'):
-        handler = WayHandler(bbox=bbox)
-        try:
-            if index == 'dense_file_array':
-                with tempfile.TemporaryDirectory(dir=osm_file.parent, prefix='.node-index-') as scratch:
-                    handler.apply_file(str(osm_file), locations=True, idx=f'{index},{Path(scratch) / "nodes.idx"}')
-            else:
-                handler.apply_file(str(osm_file), locations=True, idx=index)
-            return handler
-        # osmium reports both index allocation failures and malformed input as RuntimeError.
-        except (MemoryError, RuntimeError) as error:
-            errors.append(f'{index}: {type(error).__name__}: {error}')
-    raise RuntimeError(f'Failed to parse OSM file {osm_file}: ' + '; '.join(errors))
-
-
-def extract_ways(osm_path: str | Path, bbox: Bounds | None = None) -> tuple[list[Way], Float64Array, Float64Array]:
-    """Highway ways and their deduplicated node coordinates; bbox is (west, south, east, north)."""
-    osm_file = Path(osm_path)
-    if not osm_file.is_file():
-        raise ValueError(f'OSM file not found: {osm_file}')
-    print(f'Parsing {osm_file} …')
-    if bbox:
-        print(f'      Filtering to bbox (W, S, E, N) {bbox}')
-    handler = _parse_ways(osm_file, bbox)
-
-    total_occurrences = sum(len(nodes) for nodes in handler.raw_nodes)
-    print(f'\n    {len(handler.ways):,} highway ways | {total_occurrences:,} node references')
-    print('    Flattening and deduplicating nodes …')
-
-    all_refs = array.array('q')  # OSM node ids (int64 — exceed uint32 range)
-    all_lats = array.array('d')
-    all_lons = array.array('d')
-    spans = []
-    for index, raw in enumerate(handler.raw_nodes):
-        start = len(all_refs)
-        for ref, lat, lon in raw:
-            all_refs.append(ref)
-            all_lats.append(lat)
-            all_lons.append(lon)
-        spans.append((start, len(all_refs)))
-        handler.raw_nodes[index] = []
-
-    refs = np.frombuffer(all_refs, dtype=np.int64)
-    unique_refs, first_idx, inverse = np.unique(refs, return_index=True, return_inverse=True)
-    lats_all = np.frombuffer(all_lats, dtype=np.float64)
-    lons_all = np.frombuffer(all_lons, dtype=np.float64)
-    node_lat = lats_all[first_idx]
-    node_lon = lons_all[first_idx]
-
-    for w, (start, end) in zip(handler.ways, spans, strict=True):
-        w['nodes'] = array.array('I', inverse[start:end])
-
-    print(f'    {len(unique_refs):,} unique nodes')
-    return handler.ways, node_lat, node_lon
-
-
-# ── Chain connected ways ───────────────────────────────────────────────────────
-
-
-def merge_connected_ways(ways: Sequence[Way]) -> list[Way]:
-    result = chain_ways(ways)
-    print(f'    {len(result):,} ways after chaining ({len(ways):,} input ways)')
-    return result
 
 
 # ── Split ways at elevation direction changes ──────────────────────────────────
@@ -763,23 +586,6 @@ def write_climb_if_qualifying(
     return True
 
 
-def build_climbs_database(
-    ways: Iterable[Way], node_lat: Floats, node_lon: Floats, node_elev: Floats, db_path: str | Path
-) -> dict[str, int]:
-    db_path = Path(db_path)
-    print('Computing gradients …')
-    with closing(open_climbs_db(db_path)) as climbs_db:
-        climbs_written = sum(
-            write_climb_if_qualifying(climbs_db, w, node_lat, node_lon, node_elev)
-            for w in tqdm(ways, unit='way', desc='  Segments')
-        )
-        climbs_db.commit()
-
-    db_size_mb = db_path.stat().st_size / 1e6
-    print(f'    {climbs_written:,} climbs written to {db_path} ({db_size_mb:.1f} MB)')
-    return {'hill_count': climbs_written}
-
-
 # ── Commands ───────────────────────────────────────────────────────────────────
 
 
@@ -810,7 +616,9 @@ def run_process(
     bbox: Bounds | None = None,
     min_prominence: float = DEFAULT_MIN_PROMINENCE_M,
 ) -> dict[str, int]:
-    from .dataset_metadata import write_metadata
+    from .disk_chaining import build_chains
+    from .disk_graph import GraphStore, extract_graph
+    from .disk_pipeline import sample_graph_elevations, write_graph_climbs
     from .elevation_sources import default_cache
 
     elevation_cache = elevation_cache or default_cache(elevation_source)
@@ -819,20 +627,30 @@ def run_process(
     if not osm_file.is_file():
         raise ValueError(f'OSM file not found: {osm_file}')
     output_dir.mkdir(parents=True, exist_ok=True)
+    elevation_cache.mkdir(parents=True, exist_ok=True)
 
-    ways, node_lat, node_lon = extract_ways(osm_file, bbox=bbox)
-    ways = merge_connected_ways(ways)
-    node_elev = lookup_elevations(node_lat, node_lon, source=elevation_source, cache_dir=elevation_cache)
-    ways = split_ways_at_direction_changes(ways, node_elev, min_prominence_m=min_prominence)
-    ways = trim_ways_to_climb_cores(ways, node_lat, node_lon, node_elev)
     partial = db_path.with_name(f'.{db_path.name}.partial')
     try:
-        result = build_climbs_database(ways, node_lat, node_lon, node_elev, partial)
-        write_metadata(partial, [elevation_source])
+        with tempfile.TemporaryDirectory(dir=output_dir, prefix='.process-') as scratch:
+            graph, heights = Path(scratch) / 'graph.sqlite', Path(scratch) / 'heights.sqlite'
+            print(f'Parsing {osm_file} …')
+            with GraphStore(graph, min_free_disk_gib=0) as store:
+                extract_graph(osm_file, store, bbox=bbox)
+                build_chains(store)
+                print(f'Sampling {elevation_source} elevations; cache: {elevation_cache}')
+                sampled = sample_graph_elevations(store, heights, elevation_cache, elevation_source=elevation_source)
+                valid, total = sampled['valid_elevation_nodes'], sampled['sampled_elevation_nodes']
+                share = 100 * valid / total if total else 0
+                print(f'    {valid:,} / {total:,} nodes have valid elevation ({share:.1f}%)')
+            print('Computing gradients …')
+            with GraphStore(graph, min_free_disk_gib=0, readonly=True, heights=heights) as store:
+                result = write_graph_climbs(
+                    store, partial, elevation_source=elevation_source, min_prominence_m=min_prominence
+                )
         partial.replace(db_path)
     finally:
         partial.unlink(missing_ok=True)
-    print(f'    Wrote {db_path}')
+    print(f'    {result["hill_count"]:,} climbs written to {db_path}')
     print_next_steps(output_dir / OUT_WAYS_GEOJSON)
     return result
 

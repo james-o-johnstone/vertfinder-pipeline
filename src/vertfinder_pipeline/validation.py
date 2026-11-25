@@ -1,14 +1,7 @@
+"""Small value checks shared by inputs: required fields, finite numbers and coverage GeoJSON shape."""
+
 import math
-import re
-from pathlib import Path
-from typing import TypeGuard, cast
-
-from .models import JsonObject
-
-DEFAULT_MIN_FREE_DISK_GIB = 30
-DEFAULT_MAX_RSS_GIB = 6
-_IDENTIFIER = re.compile(r'[a-z0-9][a-z0-9_-]*')
-_UTC_TIMESTAMP = re.compile(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ')
+from typing import cast
 
 
 def require_fields(value: object, required: set[str], optional: set[str], label: str) -> None:
@@ -16,40 +9,8 @@ def require_fields(value: object, required: set[str], optional: set[str], label:
         raise ValueError(f'Invalid fields in {label}; required: {sorted(required)}, optional: {sorted(optional)}')
 
 
-def require_version(config: JsonObject, label: str) -> None:
-    if type(config['version']) is not int or config['version'] != 1:
-        raise ValueError(f'{label} version must be 1')
-
-
-def nonempty_text(value: object, label: str) -> str:
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError(f'{label} must be a nonempty string')
-    return value
-
-
-def resolve_path(value: object, parent: Path) -> Path:
-    return (parent / nonempty_text(value, 'path')).resolve()
-
-
 def is_finite(value: object) -> bool:
     return type(value) in (float, int) and math.isfinite(cast(float, value))
-
-
-def is_identifier(value: object) -> TypeGuard[str]:
-    return isinstance(value, str) and _IDENTIFIER.fullmatch(value) is not None
-
-
-def is_utc_timestamp(value: object) -> TypeGuard[str]:
-    return isinstance(value, str) and _UTC_TIMESTAMP.fullmatch(value) is not None
-
-
-def apply_resource_limits(config: JsonObject) -> None:
-    reserve = config.setdefault('min_free_disk_gib', DEFAULT_MIN_FREE_DISK_GIB)
-    if not is_finite(reserve) or reserve < 0:
-        raise ValueError('min_free_disk_gib must be finite and nonnegative')
-    budget = config.setdefault('max_rss_gib', DEFAULT_MAX_RSS_GIB)
-    if not is_finite(budget) or budget <= 0:
-        raise ValueError('max_rss_gib must be finite and positive')
 
 
 def validate_coverage(value: object) -> None:

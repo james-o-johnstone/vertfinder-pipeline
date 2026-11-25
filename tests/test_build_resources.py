@@ -1,8 +1,4 @@
-import contextlib
-import fcntl
 import json
-import os
-import signal
 import subprocess
 import sys
 import tempfile
@@ -23,17 +19,15 @@ class ResourceMonitorTest(unittest.TestCase):
 
     def run_child(self, body, **options):
         reserve = options.pop('min_free_disk_gib', 0)
-        with (self.root / 'lock').open('a') as lock:
-            return build_resources.run_budgeted_child(
-                [sys.executable, '-c', body],
-                self.root,
-                self.root / 'build.log',
-                lock.fileno(),
-                min_free_disk_gib=reserve,
-                sample_interval=0.02,
-                grace_seconds=0.1,
-                **options,
-            )
+        return build_resources.run_budgeted_child(
+            [sys.executable, '-c', body],
+            self.root,
+            self.root / 'build.log',
+            min_free_disk_gib=reserve,
+            sample_interval=0.02,
+            grace_seconds=0.1,
+            **options,
+        )
 
     def assert_dead(self, pid):
         deadline = time.monotonic() + 3
@@ -96,39 +90,3 @@ class ResourceMonitorTest(unittest.TestCase):
         self.assertEqual(observed['stop_reason'], 'interrupted')
         self.assertNotEqual(observed['exit_code'], 0)
         self.assert_dead(int(marker.read_text()))
-
-    def test_inherited_lock_survives_parent_death(self):
-        marker = self.root / 'worker.pid'
-        lock_path = self.root / 'held.lock'
-        worker = (
-            'import os,time\n'
-            f'os.fstat(int(os.environ["LOCK_FD"]))\nopen({str(marker)!r},"w").write(str(os.getpid()))\n'
-            'time.sleep(30)\n'
-        )
-        parent_code = (
-            f'import sys,os,fcntl\nsys.path.insert(0,{str(Path(build_resources.__file__).resolve().parents[1])!r})\n'
-            'from vertfinder_pipeline.build_resources import run_budgeted_child\n'
-            f'with open({str(lock_path)!r},"a") as lock:\n'
-            ' fcntl.flock(lock,fcntl.LOCK_EX)\n os.environ["LOCK_FD"]=str(lock.fileno())\n'
-            f' run_budgeted_child([sys.executable,"-c",{worker!r}],{str(self.root)!r},'
-            f'{str(self.root / "child.log")!r},lock.fileno(),min_free_disk_gib=0)\n'
-        )
-        parent = subprocess.Popen([sys.executable, '-c', parent_code], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        pid = None
-        try:
-            deadline = time.monotonic() + 5
-            while not marker.exists() and time.monotonic() < deadline and parent.poll() is None:
-                time.sleep(0.02)
-            self.assertTrue(marker.exists())
-            pid = int(marker.read_text())
-            parent.kill()
-            parent.communicate(timeout=5)
-            with lock_path.open('a') as competing, self.assertRaises(BlockingIOError):
-                fcntl.flock(competing, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        finally:
-            if parent.poll() is None:
-                parent.kill()
-                parent.communicate(timeout=5)
-            if pid:
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(pid, signal.SIGKILL)

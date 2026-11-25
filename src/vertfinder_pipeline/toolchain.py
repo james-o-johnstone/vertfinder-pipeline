@@ -1,4 +1,4 @@
-"""The source checkout and external tools that regional builds depend on and record in their reports."""
+"""Locate external tools (Node.js, tippecanoe, the pmtiles package) and record their versions for reports."""
 
 import functools
 import importlib.metadata
@@ -14,20 +14,6 @@ PACKAGE = Path(__file__).resolve().parent
 ROOT = PACKAGE.parents[1]
 PYTHON_DEPENDENCIES = ('osmium', 'numpy', 'rasterio', 'requests', 'tqdm')
 PMTILES_PACKAGE = ROOT / 'node_modules/pmtiles/package.json'
-
-
-def require_checkout() -> None:
-    if not (ROOT / '.git').exists() or not (ROOT / 'package-lock.json').is_file():
-        raise RuntimeError(
-            'Regional commands record and protect the source tree, so they must run from a git checkout '
-            f'of vertfinder-pipeline (expected one at {ROOT}); see README.md'
-        )
-
-
-def tracked_files() -> list[Path]:
-    require_checkout()
-    output = subprocess.check_output(['git', 'ls-files', '-z'], cwd=ROOT)
-    return [ROOT / name for name in output.decode().split('\0') if name]
 
 
 def _on_path(name: str) -> Path:

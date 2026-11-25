@@ -1,3 +1,5 @@
+"""Viewfinder Panoramas 1" tiles: ranged downloads from remote zip archives, caching and sampling."""
+
 import io
 import math
 import tempfile

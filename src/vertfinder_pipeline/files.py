@@ -1,4 +1,5 @@
-import fcntl
+"""Shared file helpers: strict JSON reading, atomic JSON writes, hashing, output aliasing and disk checks."""
+
 import hashlib
 import json
 import os
@@ -6,10 +7,9 @@ import resource
 import shutil
 import sys
 import uuid
-from collections.abc import Iterable, Iterator
-from contextlib import contextmanager
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any
 
 from .models import JsonObject
 
@@ -51,14 +51,6 @@ def hash_file(path: str | Path) -> str:
         return hashlib.file_digest(source, 'sha256').hexdigest()
 
 
-def json_digest(value: object) -> str:
-    return hashlib.sha256(json.dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
-
-
-def report_digest(report: JsonObject) -> str:
-    return json_digest({key: value for key, value in report.items() if key not in ('report_sha256', 'status')})
-
-
 def validate_output_paths(input_paths: Iterable[str | Path], output_paths: Iterable[str | Path]) -> None:
     inputs = [Path(path) for path in input_paths]
     outputs = [Path(path) for path in output_paths]
@@ -72,31 +64,6 @@ def check_disk(path: str | Path, min_free_disk_gib: float) -> None:
     free = shutil.disk_usage(path).free
     if free < min_free_disk_gib * 1024**3:
         raise RuntimeError(f'Insufficient free disk: {free / 1024**3:.1f} GiB; reserve {min_free_disk_gib} GiB')
-
-
-def safe_directory(directory: str | Path, output_root: str | Path) -> Path:
-    path, root = Path(directory), Path(output_root)
-    if not path.is_relative_to(root):
-        raise ValueError(f'Directory escapes output root: {path}')
-    current = root
-    for component in path.relative_to(root).parts:
-        current /= component
-        if current.is_symlink():
-            raise ValueError(f'Symlink in output path: {current}')
-    path.mkdir(parents=True, exist_ok=True)
-    return path
-
-
-@contextmanager
-def exclusive_lock(path: Path, busy_message: str) -> Iterator[TextIO]:
-    if path.is_symlink():
-        raise ValueError(f'Lock must not be a symlink: {path}')
-    with path.open('a') as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as error:
-            raise RuntimeError(busy_message) from error
-        yield lock
 
 
 def rss_bytes(ru_maxrss: int) -> int:

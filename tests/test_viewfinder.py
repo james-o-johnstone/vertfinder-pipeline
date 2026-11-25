@@ -9,7 +9,7 @@ from unittest.mock import patch
 import numpy as np
 import requests
 
-from vertfinder_pipeline import process
+from vertfinder_pipeline.elevation_sources import make_sampler
 
 
 def hgt_bytes():
@@ -27,24 +27,20 @@ class ViewfinderTest(unittest.TestCase):
     def test_cached_hgt_bilinear_sampling_preserves_metres_and_zero(self):
         (self.cache / 'N51W003.hgt').write_bytes(hgt_bytes())
         with patch('requests.get', side_effect=AssertionError('cached HGT must not use HTTP')):
-            heights = process.lookup_elevations(
-                [51.5, 51.5 - 1 / 7200], [-2.5, -2.5 + 1 / 7200], source='viewfinder', cache_dir=self.cache
-            )
+            heights = make_sampler('viewfinder', self.cache).sample([51.5, 51.5 - 1 / 7200], [-2.5, -2.5 + 1 / 7200])
         np.testing.assert_allclose(heights, [0, 15], atol=1e-4)
         self.assertEqual(heights.dtype, np.float32)
 
     def test_wrong_resolution_is_rejected(self):
         (self.cache / 'N51W003.hgt').write_bytes(np.zeros((1201, 1201), dtype='>i2').tobytes())
         with self.assertRaisesRegex(ValueError, '1.arcsecond|3601'):
-            process.lookup_elevations([51.5], [-2.5], source='viewfinder', cache_dir=self.cache)
+            make_sampler('viewfinder', self.cache).sample([51.5], [-2.5])
 
     def test_hgt_nodata_is_masked_but_zero_weight_nodata_is_ignored(self):
         values = np.frombuffer(hgt_bytes(), dtype='>i2').copy().reshape(3601, 3601)
         values[1800, 1801] = -32768
         (self.cache / 'N51W003.hgt').write_bytes(values.tobytes())
-        heights = process.lookup_elevations(
-            [51.5, 51.5 - 1 / 7200], [-2.5, -2.5 + 1 / 7200], source='viewfinder', cache_dir=self.cache
-        )
+        heights = make_sampler('viewfinder', self.cache).sample([51.5, 51.5 - 1 / 7200], [-2.5, -2.5 + 1 / 7200])
         self.assertEqual(heights[0], 0)
         self.assertTrue(np.isnan(heights[1]))
 
@@ -60,7 +56,7 @@ class ViewfinderTest(unittest.TestCase):
             patch('vertfinder_pipeline.viewfinder.requests.get', side_effect=AssertionError('unexpected fallback')),
         ):
             with self.assertRaisesRegex(ElevationCoverageError, 'Viewfinder coverage'):
-                process.lookup_elevations([51.5], [-2.5], source='viewfinder', cache_dir=self.cache)
+                make_sampler('viewfinder', self.cache).sample([51.5], [-2.5])
         self.assertTrue(all('/dem1/' in call.args[0] for call in head.call_args_list))
 
     def test_only_required_archive_member_is_read_using_exact_ranges(self):

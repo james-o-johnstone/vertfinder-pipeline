@@ -1,5 +1,4 @@
 import hashlib
-import json
 import os
 import tempfile
 import threading
@@ -59,24 +58,32 @@ class AcquisitionTest(unittest.TestCase):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         self.source = {
-            'id': 'fixture',
             'url': f'http://127.0.0.1:{server.server_port}/fixture-261014.osm.pbf',
             'bytes': len(self.body),
             'md5': hashlib.md5(self.body).hexdigest(),
         }
         self.output = self.root / 'inputs'
 
-    def acquire(self, timestamp=TIMESTAMP):
-        return osm_acquisition.acquire_source(self.source, self.output, timestamp, min_free_disk_gib=0)
+    def acquire(self):
+        return osm_acquisition.acquire_source(self.source, self.output / 'fixture.osm.pbf', min_free_disk_gib=0)
 
-    def test_verified_content_and_actual_header_are_recorded(self):
+    def test_download_records_header_timestamp(self):
         report = self.acquire()
-        self.assertEqual((self.output / 'fixture.osm.pbf').read_bytes(), self.body)
         self.assertEqual(report['osm_timestamp'], TIMESTAMP)
         self.assertEqual(report['sha256'], hashlib.sha256(self.body).hexdigest())
-        self.assertEqual(report['status'], 'completed')
+        self.assertEqual(report['md5'], self.source['md5'])
+        self.assertEqual(report['bytes'], len(self.body))
+        self.assertEqual(sorted(path.name for path in self.output.iterdir()), ['fixture.osm.pbf'])
 
-    def test_partial_download_resumes_without_duplicating_bytes(self):
+    def test_download_without_header_timestamp_records_none(self):
+        pbf = self.root / 'bare.osm.pbf'
+        with osmium.SimpleWriter(str(pbf)) as writer:
+            writer.add_node(osmium.osm.mutable.Node(id=1, location=(1, 2)))
+        self.body = pbf.read_bytes()
+        self.source.update(bytes=len(self.body), md5=hashlib.md5(self.body).hexdigest())
+        self.assertIsNone(self.acquire()['osm_timestamp'])
+
+    def test_download_writes_named_output_and_resumes_partial(self):
         self.output.mkdir()
         (self.output / 'fixture.osm.pbf.partial').write_bytes(self.body[:53])
         self.acquire()
@@ -119,22 +126,7 @@ class AcquisitionTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'MD5'):
             self.acquire()
         self.assertFalse((self.output / 'fixture.osm.pbf').exists())
-        self.source['md5'] = hashlib.md5(self.body).hexdigest()
-        with self.assertRaisesRegex(ValueError, 'timestamp'):
-            self.acquire('2026-10-13T20:21:12Z')
-        self.assertFalse((self.output / 'fixture.osm.pbf').exists())
-
-    def test_reuse_revalidates_bytes_and_repairs_missing_report(self):
-        self.acquire()
-        (self.output / 'fixture.report.json').unlink()
-        report = self.acquire()
-        self.assertEqual(report['status'], 'reused')
-        self.assertEqual(len(self.requests), 1)
-        self.assertEqual(json.loads((self.output / 'fixture.report.json').read_text())['osm_timestamp'], TIMESTAMP)
-        (self.output / 'fixture.osm.pbf').write_bytes(b'corrupt')
-        with self.assertRaises(ValueError):
-            self.acquire()
-        self.assertEqual((self.output / 'fixture.osm.pbf').read_bytes(), b'corrupt')
+        self.assertFalse((self.output / 'fixture.osm.pbf.partial').exists())
 
     def test_symlink_output_is_rejected_without_modifying_target(self):
         self.output.mkdir()
@@ -144,19 +136,3 @@ class AcquisitionTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.acquire()
         self.assertEqual(target.read_bytes(), b'keep')
-
-    def test_manifest_cannot_be_overwritten_by_its_own_report(self):
-        self.output.mkdir()
-        manifest = self.output / 'fixture.report.json'
-        config = {
-            'version': 1,
-            'output_root': '.',
-            'expected_timestamp': TIMESTAMP,
-            'min_free_disk_gib': 0,
-            'sources': [self.source],
-        }
-        manifest.write_text(json.dumps(config))
-        before = manifest.read_bytes()
-        with self.assertRaisesRegex(ValueError, '[Mm]anifest'):
-            osm_acquisition.acquire_manifest(manifest)
-        self.assertEqual(manifest.read_bytes(), before)

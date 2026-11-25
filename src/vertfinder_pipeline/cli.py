@@ -1,3 +1,5 @@
+"""The vertfinder-pipeline command line: process, tiles, places, download-elevation and prepare-extract."""
+
 import argparse
 import json
 import logging
@@ -52,12 +54,6 @@ def _places(args: argparse.Namespace) -> None:
     print(f'    {placed:,} of {total:,} climbs placed')
 
 
-def _acquire_sources(args: argparse.Namespace) -> None:
-    from .osm_acquisition import acquire_manifest
-
-    acquire_manifest(args.manifest)
-
-
 def _prepare_extract(args: argparse.Namespace) -> None:
     from .osm_extract import prepare_osm_extract
 
@@ -77,41 +73,6 @@ def _prepare_extract(args: argparse.Namespace) -> None:
     )
 
 
-def _prepare_groups(args: argparse.Namespace) -> None:
-    from .processing_groups import prepare_groups, run_audit_worker
-
-    if args.worker_audit:
-        run_audit_worker(args.worker_audit)
-    else:
-        print(json.dumps(prepare_groups(args.manifest), indent=2))
-
-
-def _build_regions(args: argparse.Namespace) -> None:
-    from .attempts import interrupt_handlers
-    from .files import read_json
-    from .regional_build import run_manifest, run_worker
-
-    if args.worker:
-        request = read_json(args.worker)
-        with interrupt_handlers():
-            run_worker(request['config'], request['region'], Path(request['attempt']))
-    else:
-        print(json.dumps(run_manifest(args.manifest), indent=2))
-
-
-def _assemble_regions(args: argparse.Namespace) -> None:
-    from .attempts import interrupt_handlers
-    from .files import read_json
-    from .regional_assembly import run_assembly, run_assembly_worker
-
-    if args.worker:
-        request = read_json(args.worker)
-        with interrupt_handlers():
-            run_assembly_worker(request['config'], Path(request['attempt']))
-    else:
-        print(json.dumps(run_assembly(args.manifest), indent=2))
-
-
 def _elevation_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         '--elevation-source',
@@ -126,12 +87,6 @@ def _elevation_options(parser: argparse.ArgumentParser) -> None:
         metavar='PATH',
         help='Tile cache (default: viewfinder_tiles or copernicus_tiles)',
     )
-
-
-def _manifest_or_worker(parser: argparse.ArgumentParser, worker: str) -> None:
-    mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument('--manifest', type=Path)
-    mode.add_argument(worker, type=Path, help=argparse.SUPPRESS)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -182,9 +137,6 @@ def build_parser() -> argparse.ArgumentParser:
         help='OSM extract covering some of the climbs; repeat for multi-region databases',
     )
 
-    acquire = command('acquire-sources', _acquire_sources, 'Download pinned, timestamp-verified OSM extracts')
-    acquire.add_argument('--manifest', type=Path, required=True)
-
     extract = command('prepare-extract', _prepare_extract, 'Prepare a whole-way OSM extract from local sources')
     extract.add_argument('--source', action='append', required=True)
     extract.add_argument('--output', required=True)
@@ -195,14 +147,6 @@ def build_parser() -> argparse.ArgumentParser:
     extract.add_argument('--context-degrees', type=float)
     extract.add_argument('--min-free-disk-gib', type=float, default=30)
 
-    groups = command('prepare-groups', _prepare_groups, 'Prepare graph-disjoint processing groups')
-    _manifest_or_worker(groups, '--worker-audit')
-
-    build = command('build-regions', _build_regions, 'Build verified regional climb databases and tiles')
-    _manifest_or_worker(build, '--worker')
-
-    assemble = command('assemble-regions', _assemble_regions, 'Assemble verified regional builds')
-    _manifest_or_worker(assemble, '--worker')
     return parser
 
 
