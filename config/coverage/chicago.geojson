@@ -1,0 +1,115 @@
+{
+  "geometry": {
+    "coordinates": [
+      [
+        [
+          -87.45,
+          41.75
+        ],
+        [
+          -86.7,
+          41.75
+        ],
+        [
+          -86.7,
+          41.35
+        ],
+        [
+          -88.6,
+          41.35
+        ],
+        [
+          -88.6,
+          42.49
+        ],
+        [
+          -87.8,
+          42.49
+        ],
+        [
+          -87.6,
+          41.9
+        ],
+        [
+          -87.52149628010926,
+          41.821496280109265
+        ],
+        [
+          -87.52052,
+          41.7614
+        ],
+        [
+          -87.5205200251121,
+          41.76138768605025
+        ],
+        [
+          -87.46162990458826,
+          41.761629904588254
+        ],
+        [
+          -87.45,
+          41.75
+        ]
+      ]
+    ],
+    "type": "Polygon"
+  },
+  "properties": {
+    "approved_date": "2026-10-15",
+    "boundary_basis": "One connected metro-to-training corridor spanning Illinois and NW Indiana, south of Wisconsin. A simplified eastern shoreline edge excludes the large Lake Michigan gap in state inputs; it is not a surveyed coastline. Includes intervening suburbs rather than isolated park pins. Approved lake-edge correction: exact intersection with the observed Illinois/Indiana source polygon union.",
+    "complete_way_context": "0.05-degree selection buffer; retain all intersecting whole highway ways and referenced nodes. Does not certify arbitrarily long boundary-chain continuity.",
+    "coverage_id": "chicago",
+    "coverage_validation": "polygon_and_anchor_checks; eligible-way/boundary-chain proof remains separate",
+    "evidence_urls": [
+      "https://www.nps.gov/indu/index.htm",
+      "https://download.geofabrik.de/north-america/us/illinois.html",
+      "https://download.geofabrik.de/north-america/us/indiana.html"
+    ],
+    "exclusions": [
+      "Wisconsin/Milwaukee",
+      "Starved Rock and distant Illinois destinations"
+    ],
+    "product_bounds": [
+      -88.6,
+      41.35,
+      -86.7,
+      42.49
+    ],
+    "representative_locations": [
+      {
+        "coordinate_precision": "approximate geographic anchor; not a surveyed trailhead",
+        "coordinates": [
+          -87.63,
+          41.88
+        ],
+        "name": "Chicago"
+      },
+      {
+        "coordinate_precision": "approximate geographic anchor; not a surveyed trailhead",
+        "coordinates": [
+          -87.88,
+          41.68
+        ],
+        "name": "Palos preserves"
+      },
+      {
+        "coordinate_precision": "approximate geographic anchor; not a surveyed trailhead",
+        "coordinates": [
+          -88.31,
+          41.91
+        ],
+        "name": "Fox River/St Charles"
+      },
+      {
+        "coordinate_precision": "approximate geographic anchor; not a surveyed trailhead",
+        "coordinates": [
+          -87.05,
+          41.65
+        ],
+        "name": "Indiana Dunes"
+      }
+    ],
+    "status": "approved"
+  },
+  "type": "Feature"
+}

@@ -24,7 +24,7 @@ rule group_input:
     log:
         "results/logs/{input_group}/group_input.log",
     resources:
-        **BUDGET,
+        **budget("group_input"),
     shell:
         budgeted(f"group-input {{params.sources}} {{params.options}} --output {{output.pbf:q}} {DISK}")
 
@@ -49,6 +49,6 @@ rule audit:
     log:
         "results/logs/audit.log",
     resources:
-        **BUDGET,
+        **budget("audit"),
     shell:
         budgeted(f"audit {{params.groups}} --database {{output.database:q}} {DISK}")

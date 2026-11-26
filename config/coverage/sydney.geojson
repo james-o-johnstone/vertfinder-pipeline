@@ -1,0 +1,111 @@
+{
+  "geometry": {
+    "coordinates": [
+      [
+        [
+          149.7,
+          -34.35
+        ],
+        [
+          151.45,
+          -34.35
+        ],
+        [
+          151.45,
+          -33.25
+        ],
+        [
+          149.7,
+          -33.25
+        ],
+        [
+          149.7,
+          -34.35
+        ]
+      ]
+    ],
+    "type": "Polygon"
+  },
+  "properties": {
+    "approved_date": "2026-10-15",
+    "boundary_basis": "Connected Sydney basin, Royal National Park and core Blue Mountains corridor including northern and southern access areas. Exact rectangle is an agent proposal, not an official metro/park boundary.",
+    "complete_way_context": "0.05-degree selection buffer; retain all intersecting whole highway ways and referenced nodes. Does not certify arbitrarily long boundary-chain continuity.",
+    "coverage_id": "sydney",
+    "coverage_validation": "polygon_and_anchor_checks; eligible-way/boundary-chain proof remains separate",
+    "evidence_urls": [
+      "https://www.nationalparks.nsw.gov.au/visit-a-park/parks/blue-mountains-national-park",
+      "https://download.geofabrik.de/australia-oceania/australia/new-south-wales.html"
+    ],
+    "exclusions": [
+      "Rest of NSW, ACT/JBT",
+      "Entire Greater Blue Mountains World Heritage property is not promised",
+      "Wollongong city"
+    ],
+    "product_bounds": [
+      149.7,
+      -34.35,
+      151.45,
+      -33.25
+    ],
+    "representative_locations": [
+      {
+        "coordinate_precision": "approximate geographic anchor; not a surveyed trailhead",
+        "coordinates": [
+          151.21,
+          -33.87
+        ],
+        "name": "Sydney"
+      },
+      {
+        "coordinate_precision": "approximate geographic anchor; not a surveyed trailhead",
+        "coordinates": [
+          151.05,
+          -34.1
+        ],
+        "name": "Royal National Park"
+      },
+      {
+        "coordinate_precision": "approximate geographic anchor; not a surveyed trailhead",
+        "coordinates": [
+          150.31,
+          -33.71
+        ],
+        "name": "Katoomba"
+      },
+      {
+        "coordinate_precision": "approximate geographic anchor; not a surveyed trailhead",
+        "coordinates": [
+          150.29,
+          -33.64
+        ],
+        "name": "Blackheath"
+      },
+      {
+        "coordinate_precision": "approximate geographic anchor; not a surveyed trailhead",
+        "coordinates": [
+          150.38,
+          -33.5
+        ],
+        "name": "Mount Wilson"
+      },
+      {
+        "coordinate_precision": "approximate geographic anchor; not a surveyed trailhead",
+        "coordinates": [
+          149.95,
+          -34.08
+        ],
+        "name": "Mount Werong"
+      },
+      {
+        "coordinate_precision": "approximate geographic anchor; not a surveyed trailhead",
+        "coordinates": [
+          150.62,
+          -33.77
+        ],
+        "name": "Glenbrook"
+      }
+    ],
+    "status": "approved"
+  },
+  "type": "Feature"
+}

@@ -1,0 +1,119 @@
+{
+  "geometry": {
+    "coordinates": [
+      [
+        [
+          18.25,
+          -34.4
+        ],
+        [
+          19.15,
+          -34.4
+        ],
+        [
+          19.15,
+          -33.55
+        ],
+        [
+          18.25,
+          -33.55
+        ],
+        [
+          18.25,
+          -34.4
+        ]
+      ]
+    ],
+    "type": "Polygon"
+  },
+  "properties": {
+    "approved_date": "2026-10-15",
+    "boundary_basis": "Connected Cape Peninsula and nearby Winelands foothill corridor through Stellenbosch, Paarl and Franschhoek. Not all Western Cape or South Africa.",
+    "complete_way_context": "0.05-degree selection buffer; retain all intersecting whole highway ways and referenced nodes. Does not certify arbitrarily long boundary-chain continuity.",
+    "coverage_id": "cape-town",
+    "coverage_validation": "polygon_and_anchor_checks; eligible-way/boundary-chain proof remains separate",
+    "evidence_urls": [
+      "https://www.sanparks.org/parks/table-mountain",
+      "https://download.geofabrik.de/africa/south-africa.html"
+    ],
+    "exclusions": [
+      "Hermanus",
+      "Garden Route",
+      "Rest of South Africa"
+    ],
+    "product_bounds": [
+      18.25,
+      -34.4,
+      19.15,
+      -33.55
+    ],
+    "representative_locations": [
+      {
+        "coordinate_precision": "approximate geographic anchor; not a surveyed trailhead",
+        "coordinates": [
+          18.42,
+          -33.93
+        ],
+        "name": "Cape Town"
+      },
+      {
+        "coordinate_precision": "approximate geographic anchor; not a surveyed trailhead",
+        "coordinates": [
+          18.409,
+          -33.962
+        ],
+        "name": "Table Mountain"
+      },
+      {
+        "coordinate_precision": "approximate geographic anchor; not a surveyed trailhead",
+        "coordinates": [
+          18.425,
+          -34.088
+        ],
+        "name": "Silvermine"
+      },
+      {
+        "coordinate_precision": "approximate geographic anchor; not a surveyed trailhead",
+        "coordinates": [
+          18.496,
+          -34.357
+        ],
+        "name": "Cape Point"
+      },
+      {
+        "coordinate_precision": "approximate geographic anchor; not a surveyed trailhead",
+        "coordinates": [
+          18.86,
+          -33.94
+        ],
+        "name": "Stellenbosch"
+      },
+      {
+        "coordinate_precision": "approximate geographic anchor; not a surveyed trailhead",
+        "coordinates": [
+          18.97,
+          -33.99
+        ],
+        "name": "Jonkershoek"
+      },
+      {
+        "coordinate_precision": "approximate geographic anchor; not a surveyed trailhead",
+        "coordinates": [
+          19.12,
+          -33.91
+        ],
+        "name": "Franschhoek"
+      },
+      {
+        "coordinate_precision": "approximate geographic anchor; not a surveyed trailhead",
+        "coordinates": [
+          18.96,
+          -33.73
+        ],
+        "name": "Paarl"
+      }
+    ],
+    "status": "approved"
+  },
+  "type": "Feature"
+}

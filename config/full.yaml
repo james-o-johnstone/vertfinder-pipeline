@@ -1,0 +1,125 @@
+elevation_source: viewfinder
+elevation_cache: resources/elevation
+min_free_disk_gib: 30
+max_rss_gib: 6
+stage_max_rss_gib:
+  group_input: 12
+  places: 10
+places: true
+sources:
+  austria:
+    url: https://download.geofabrik.de/europe/austria-261124.osm.pbf
+    bytes: 816482978
+    md5: abe3aa62be75e5ab2ebda005ec9e62b4
+  brandenburg:
+    url: https://download.geofabrik.de/europe/germany/brandenburg-261124.osm.pbf
+    bytes: 297743588
+    md5: 53c2add40cbbe816893036adb0211f14
+  british-columbia:
+    url: https://download.geofabrik.de/north-america/canada/british-columbia-261124.osm.pbf
+    bytes: 1248719945
+    md5: 5827947d331e6ef3eb7b28285c7d8c28
+  california:
+    url: https://download.geofabrik.de/north-america/us/california-261124.osm.pbf
+    bytes: 1337838962
+    md5: baf55a262a06a137f09790fd3d50adf4
+  chubu:
+    url: https://download.geofabrik.de/asia/japan/chubu-261124.osm.pbf
+    bytes: 522769936
+    md5: 8b6ce0372e1ad3e599c3dcad473fcdd7
+  colorado:
+    url: https://download.geofabrik.de/north-america/us/colorado-261124.osm.pbf
+    bytes: 389331286
+    md5: 2e376396babe926feada20486ec97a6e
+  france:
+    url: https://download.geofabrik.de/europe/france-261124.osm.pbf
+    bytes: 5122367881
+    md5: 1681b80a68a10abd3f6847301e7ff3f4
+  illinois:
+    url: https://download.geofabrik.de/north-america/us/illinois-261124.osm.pbf
+    bytes: 364228780
+    md5: 2825754b6ba58652535e6fce99b70ab4
+  indiana:
+    url: https://download.geofabrik.de/north-america/us/indiana-261124.osm.pbf
+    bytes: 202625312
+    md5: bfccd052e100ffa57d3ca1daeddd57a6
+  ireland-and-northern-ireland:
+    url: https://download.geofabrik.de/europe/ireland-and-northern-ireland-261124.osm.pbf
+    bytes: 418902904
+    md5: 5a96488d48177fa7b926aeb6f4e9805b
+  kanto:
+    url: https://download.geofabrik.de/asia/japan/kanto-261124.osm.pbf
+    bytes: 525521011
+    md5: 9b107880cea3cb36a4d7df60d1178078
+  massachusetts:
+    url: https://download.geofabrik.de/north-america/us/massachusetts-261124.osm.pbf
+    bytes: 312086026
+    md5: 734da46e94b0c513e799c6c7ce14d4f6
+  new-jersey:
+    url: https://download.geofabrik.de/north-america/us/new-jersey-261124.osm.pbf
+    bytes: 165710508
+    md5: a748c1c404cbf904ea0241deef868f92
+  new-south-wales:
+    url: https://download.geofabrik.de/australia-oceania/australia/new-south-wales-261124.osm.pbf
+    bytes: 271891934
+    md5: 36e1bcee0f7b1c432fb0dbdd4f9ad08e
+  new-york:
+    url: https://download.geofabrik.de/north-america/us/new-york-261124.osm.pbf
+    bytes: 499281004
+    md5: 770af70073e297d027b1f3c8caf43a2b
+  oregon:
+    url: https://download.geofabrik.de/north-america/us/oregon-261124.osm.pbf
+    bytes: 255913416
+    md5: 42b1f5c1cf4c40fb049586edbc8bca69
+  south-africa:
+    url: https://download.geofabrik.de/africa/south-africa-261124.osm.pbf
+    bytes: 425040192
+    md5: 4e4c80a417f81eba0bde6b5ec3732a20
+  switzerland:
+    url: https://download.geofabrik.de/europe/switzerland-261124.osm.pbf
+    bytes: 552001843
+    md5: 56971cff2362009bc6d5f53f226c1c7e
+  united-kingdom:
+    url: https://download.geofabrik.de/europe/united-kingdom-261124.osm.pbf
+    bytes: 2292299017
+    md5: 17fb3c5c47fe93180363cd137f4fb28a
+  washington:
+    url: https://download.geofabrik.de/north-america/us/washington-261124.osm.pbf
+    bytes: 366481121
+    md5: 9f1594152f5da9446d5a503051c5abb3
+groups:
+  europe-west:
+    sources: [united-kingdom, ireland-and-northern-ireland, france, switzerland, austria]
+    snapshot: "2026-11-24T21:21:23Z"
+  pacific-north-america:
+    sources: [british-columbia, washington, oregon, california]
+    snapshot: "2026-11-24T21:21:23Z"
+  northeast-us:
+    sources: [new-jersey, new-york, massachusetts]
+    coverage: config/coverage/northeast-us.geojson
+    snapshot: "2026-11-24T21:21:23Z"
+  colorado:
+    sources: [colorado]
+    snapshot: "2026-11-24T21:21:23Z"
+  chicago:
+    sources: [illinois, indiana]
+    coverage: config/coverage/chicago.geojson
+    snapshot: "2026-11-24T21:21:23Z"
+  berlin-brandenburg:
+    sources: [brandenburg]
+    coverage: config/coverage/berlin-brandenburg.geojson
+    snapshot: "2026-11-24T21:21:23Z"
+  tokyo:
+    sources: [chubu, kanto]
+    coverage: config/coverage/tokyo.geojson
+    snapshot: "2026-11-24T21:21:23Z"
+  sydney:
+    sources: [new-south-wales]
+    coverage: config/coverage/sydney.geojson
+    snapshot: "2026-11-24T21:21:23Z"
+    elevation_source: copernicus
+  cape-town:
+    sources: [south-africa]
+    coverage: config/coverage/cape-town.geojson
+    snapshot: "2026-11-24T21:21:23Z"
+    elevation_source: copernicus

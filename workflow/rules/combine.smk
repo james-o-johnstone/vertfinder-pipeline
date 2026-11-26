@@ -20,7 +20,7 @@ rule merge:
     log:
         "results/logs/combined/merge.log",
     resources:
-        **BUDGET,
+        **budget("merge"),
     shell:
         budgeted("merge {params.regions} --output {output.merged:q} --staging {output.staging:q}")
 
@@ -40,7 +40,7 @@ rule places:
     log:
         "results/logs/combined/places.log",
     resources:
-        **BUDGET,
+        **budget("places"),
     shell:
         budgeted(
             "places --merged {input.merged:q} {params.osm} --wikidata-cache {params.wikidata_cache:q} "

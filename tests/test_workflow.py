@@ -191,6 +191,7 @@ class WorkflowTest(unittest.TestCase):
     def test_changing_stage_limits_does_not_rerun_anything(self):
         config = self.read_config(self.root)
         config['max_rss_gib'] = 3
+        config['stage_max_rss_gib'] = {'places': 4}
         config['min_free_disk_gib'] = 0.5
         self.write_config(self.root, config)
         self.assertIn('Nothing to be done', self.dry_run())

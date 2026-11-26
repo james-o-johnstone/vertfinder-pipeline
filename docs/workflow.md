@@ -22,6 +22,8 @@ elevation_source: viewfinder          # default for every group: viewfinder | co
 elevation_cache: resources/elevation  # tiles go in <elevation_cache>/<source>, shared by all groups
 min_free_disk_gib: 30                 # stop a stage when free disk falls below this
 max_rss_gib: 6                        # stop a stage whose process group exceeds this RSS
+stage_max_rss_gib:                    # optional per-stage overrides of max_rss_gib
+  places: 10
 places: true                          # add place names and city hubs to the combined climbs.db
 sources:
   united-kingdom:
@@ -51,6 +53,7 @@ groups:
 | `elevation_cache` | `resources/elevation` | Shared elevation tile cache, one subdirectory per source |
 | `min_free_disk_gib` | `30` | Free-disk reserve checked before and during every heavy stage |
 | `max_rss_gib` | `6` | Hard stop for one stage's process group; also the memory each heavy job reserves |
+| `stage_max_rss_gib.<rule>` | | Replaces `max_rss_gib` for one rule, for example `group_input` or `places` |
 | `places` | `true` | Name places and write [city hubs](processing.md#city-hubs) in the combined database; `false` copies it unchanged |
 | `sources.<id>` | | Either `url` + `bytes` + `md5` (a dated `-YYMMDD.osm.pbf` HTTPS URL) or `path` |
 | `groups.<id>.sources` | | One or more source IDs built together |
@@ -90,6 +93,32 @@ timestamp.
 The ownership audit proves that no running-eligible way or node is shared between groups. It
 runs first (highest priority) and must pass before regions are combined. With several cores, a
 region graph can start alongside it; a failed audit stops the run and nothing is combined.
+
+### Production build
+
+`config/full.yaml` builds the dataset Vertfinder serves: 9 groups from 20 Geofabrik extracts.
+
+| Group | Extracts | Coverage |
+|---|---|---|
+| `europe-west` | United Kingdom, Ireland and Northern Ireland, France, Switzerland, Austria | Full extracts |
+| `pacific-north-america` | British Columbia, Washington, Oregon, California | Full extracts |
+| `colorado` | Colorado | Full extract |
+| `northeast-us` | New Jersey, New York, Massachusetts | `northeast-us.geojson` |
+| `chicago` | Illinois, Indiana | `chicago.geojson` |
+| `berlin-brandenburg` | Brandenburg | `berlin-brandenburg.geojson` |
+| `tokyo` | Chūbu, Kantō | `tokyo.geojson` |
+| `sydney` | New South Wales | `sydney.geojson`, Copernicus elevation |
+| `cape-town` | South Africa | `cape-town.geojson`, Copernicus elevation |
+
+`europe-west` is one group because its extracts share border roads. The polygons in
+`config/coverage/` cut each city group to the area the site covers. `northeast-us.geojson`
+joins three shapes: a New Jersey–New York City polygon and Geofabrik's outlines of New York and
+Massachusetts, so the rest of New Jersey is left out.
+
+To move to a newer snapshot, change every URL to Geofabrik's new dated `-YYMMDD.osm.pbf` file,
+update its `bytes` and `md5` (from the `.md5` file published next to it), and set each group's
+`snapshot` to the extract's replication timestamp (`timestamp` in the region's
+`-updates/state.txt`). Run it with the command in [Memory and disk](#memory-and-disk).
 
 ## Rules and outputs
 
@@ -132,7 +161,7 @@ everything after them; nothing is reused on the strength of a stale result.
 - Rerunning the same command after success does nothing.
 - Adding a group builds that group, reruns the audit and recombines; other groups are not rebuilt.
 - Changing one group's `elevation_source`, `coverage` or `snapshot` rebuilds that group and recombines.
-- Changing `max_rss_gib` or `min_free_disk_gib` reruns nothing; the new limits apply to the next job that runs.
+- Changing `max_rss_gib`, `stage_max_rss_gib` or `min_free_disk_gib` reruns nothing; the new limits apply to the next job that runs.
 - An interrupted or failed stage restarts from the beginning of that stage. Its inputs survive:
   a failed elevation stage keeps `graph.sqlite`, and the next run starts at `elevations`.
 
@@ -146,7 +175,19 @@ the free disk every second. Exceeding `max_rss_gib` or dropping below `min_free_
 terminates the group and fails the job with the reason in its log.
 
 That stop protects the machine; it doesn't schedule. Each heavy job also declares
-`resources: mem_mb` equal to `max_rss_gib`, and the default profile
-(`workflow/profiles/default/profile.yaml`) caps the total at 8192 MB, so a plain `snakemake` runs
-one heavy job at a time. On a bigger machine raise the cap, for example
-`--resources mem_mb=30000 --cores 4`, to run several countries at once.
+`resources: mem_mb` equal to its RSS stop (`max_rss_gib`, or its `stage_max_rss_gib` entry), and
+the default profile (`workflow/profiles/default/profile.yaml`) caps the total at 8192 MB, so a
+plain `snakemake` runs one heavy job at a time. On a bigger machine raise the cap, for example
+`--resources mem_mb=30000 --cores 4`, to run several countries at once. Snakemake lowers a
+job's reservation to the total if it is larger (the RSS stop keeps the stage limit), so set the
+cap to at least the largest `stage_max_rss_gib` to reserve the full amount.
+
+Merging several countries into one group and naming places across every source need more than
+the default: building France, the UK, Ireland, Switzerland and Austria as
+one group peaked at 8.7 GiB in `group_input`, and `places` over 20 extracts at 6.9 GiB.
+`config/full.yaml` sets `stage_max_rss_gib` to 12 GiB for `group_input` and 10 GiB for `places`,
+so run the full build with a cap that reserves the largest of them:
+
+```bash
+uv run snakemake --configfile config/full.yaml --cores 4 --resources mem_mb=24576
+```

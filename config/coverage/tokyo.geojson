@@ -1,0 +1,112 @@
+{
+  "geometry": {
+    "coordinates": [
+      [
+        [
+          138.9,
+          35.25
+        ],
+        [
+          140.2,
+          35.25
+        ],
+        [
+          140.2,
+          36.05
+        ],
+        [
+          138.9,
+          36.05
+        ],
+        [
+          138.9,
+          35.25
+        ]
+      ]
+    ],
+    "type": "Polygon"
+  },
+  "properties": {
+    "approved_date": "2026-10-15",
+    "boundary_basis": "Connected Tokyo/Yokohama/Chiba urban corridor extending west through Tama, Takao and Okutama to the Kumotori border ridge. Chubu supplies western edge context; neither whole Kanto nor Chubu is promised.",
+    "complete_way_context": "0.05-degree selection buffer; retain all intersecting whole highway ways and referenced nodes. Does not certify arbitrarily long boundary-chain continuity.",
+    "coverage_id": "tokyo",
+    "coverage_validation": "polygon_and_anchor_checks; eligible-way/boundary-chain proof remains separate",
+    "evidence_urls": [
+      "https://www.gotokyo.org/en/destinations/outlying-area/okutama-and-around/index.html",
+      "https://download.geofabrik.de/asia/japan/kanto.html",
+      "https://download.geofabrik.de/asia/japan/chubu.html"
+    ],
+    "exclusions": [
+      "Mt Fuji",
+      "Tokyo offshore islands",
+      "Northern/eastern Kanto outside the rectangle"
+    ],
+    "product_bounds": [
+      138.9,
+      35.25,
+      140.2,
+      36.05
+    ],
+    "representative_locations": [
+      {
+        "coordinate_precision": "approximate geographic anchor; not a surveyed trailhead",
+        "coordinates": [
+          139.76,
+          35.68
+        ],
+        "name": "Tokyo centre"
+      },
+      {
+        "coordinate_precision": "approximate geographic anchor; not a surveyed trailhead",
+        "coordinates": [
+          139.64,
+          35.45
+        ],
+        "name": "Yokohama"
+      },
+      {
+        "coordinate_precision": "approximate geographic anchor; not a surveyed trailhead",
+        "coordinates": [
+          140.12,
+          35.61
+        ],
+        "name": "Chiba"
+      },
+      {
+        "coordinate_precision": "approximate geographic anchor; not a surveyed trailhead",
+        "coordinates": [
+          139.24,
+          35.63
+        ],
+        "name": "Mt Takao"
+      },
+      {
+        "coordinate_precision": "approximate geographic anchor; not a surveyed trailhead",
+        "coordinates": [
+          139.149,
+          35.783
+        ],
+        "name": "Mt Mitake"
+      },
+      {
+        "coordinate_precision": "approximate geographic anchor; not a surveyed trailhead",
+        "coordinates": [
+          139.1,
+          35.81
+        ],
+        "name": "Okutama"
+      },
+      {
+        "coordinate_precision": "approximate geographic anchor; not a surveyed trailhead",
+        "coordinates": [
+          138.943,
+          35.855
+        ],
+        "name": "Mt Kumotori"
+      }
+    ],
+    "status": "approved"
+  },
+  "type": "Feature"
+}

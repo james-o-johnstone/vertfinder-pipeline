@@ -70,6 +70,14 @@ properties:
     type: number
     exclusiveMinimum: 0
     default: 6
+  stage_max_rss_gib:
+    type: object
+    default: {}
+    propertyNames:
+      enum: [download, group_input, audit, graph, elevations, database, pmtiles, merge, places]
+    additionalProperties:
+      type: number
+      exclusiveMinimum: 0
   places:
     type: boolean
     default: true

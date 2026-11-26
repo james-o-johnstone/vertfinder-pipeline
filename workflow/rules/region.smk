@@ -14,7 +14,7 @@ rule graph:
     log:
         "results/logs/{group}/graph.log",
     resources:
-        **BUDGET,
+        **budget("graph"),
     shell:
         budgeted(
             f"graph --osm-file {{input.osm:q}} {{params.snapshot}} --graph {{output.graph:q}} {DISK}"
@@ -34,7 +34,7 @@ rule elevations:
     log:
         "results/logs/{group}/elevations.log",
     resources:
-        **BUDGET,
+        **budget("elevations"),
     shell:
         budgeted(
             "elevations --graph {input.graph:q} --heights {output.heights:q} "
@@ -56,7 +56,7 @@ rule database:
     log:
         "results/logs/{group}/database.log",
     resources:
-        **BUDGET,
+        **budget("database"),
     shell:
         budgeted(
             "database --graph {input.graph:q} --heights {input.heights:q} --output {output.database:q} "
@@ -93,7 +93,7 @@ rule pmtiles:
     log:
         "results/logs/{prefix}/pmtiles.log",
     resources:
-        **BUDGET,
+        **budget("pmtiles"),
     shell:
         budgeted("pmtiles --geojson {input.geojson:q} --output {output.pmtiles:q}")
 

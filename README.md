@@ -67,6 +67,18 @@ uv run snakemake --cores 4 --configfile config/config.yaml
 
 Rerunning the command rebuilds only what changed.
 
+To follow a long run in the browser, start a [Panoptes](https://github.com/panoptes-organization/panoptes)
+server and attach its logger plugin when launching the workflow:
+
+```bash
+uvx --from panoptes-ui panoptes --port 5050
+uv run --with snakemake-logger-plugin-panoptes snakemake --cores 4 --configfile config/config.yaml \
+  --logger panoptes --logger-panoptes-address http://127.0.0.1:5050
+```
+
+Then open http://127.0.0.1:5050. The logger can only be attached when the run starts; port 5000,
+the Panoptes default, is usually taken by AirPlay on macOS.
+
 ## Development
 
 ```bash

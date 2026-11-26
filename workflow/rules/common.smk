@@ -5,11 +5,17 @@ from vertfinder_pipeline.code_hash import stage_code_hash
 
 SOURCES = config["sources"]
 GROUPS = config["groups"]
-BUDGET = {
-    "mem_mb": int(config["max_rss_gib"] * 1024),
-    "max_rss_gib": str(config["max_rss_gib"]),
-    "min_free_disk_gib": str(config["min_free_disk_gib"]),
-}
+
+
+def budget(rule_name):
+    gib = config["stage_max_rss_gib"].get(rule_name, config["max_rss_gib"])
+    return {
+        "mem_mb": int(gib * 1024),
+        "max_rss_gib": str(gib),
+        "min_free_disk_gib": str(config["min_free_disk_gib"]),
+    }
+
+
 DISK = "--min-free-disk-gib {resources.min_free_disk_gib}"
 
 

@@ -12,7 +12,7 @@ rule download:
     log:
         "results/logs/download/{source}.log",
     resources:
-        **BUDGET,
+        **budget("download"),
     shell:
         budgeted(
             "download --url {params.url:q} --bytes {params.size} --md5 {params.md5} "
