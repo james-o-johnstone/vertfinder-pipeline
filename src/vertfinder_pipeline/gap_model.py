@@ -1,4 +1,7 @@
-"""Approximation of Strava's published GAP curve, stored in gap_model.json."""
+"""Approximation of Strava's published GAP curve, stored in gap_model.json.
+
+Source: https://medium.com/strava-engineering/an-improved-gap-model-8b07ae8886c3
+"""
 
 import itertools
 import json

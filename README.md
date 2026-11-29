@@ -19,7 +19,8 @@ from OpenStreetMap, as provided for in section 4.6 of the Open Database License.
 4. A steep core is selected and flat edges are trimmed. A climb must be at least
    200 m long with an average gradient of at least 5%. Steps-only staircases with
    at least 20 m of gain may be shorter.
-5. Each climb gets a grade-adjusted (flat-equivalent) distance from the GAP model in
+5. Each climb gets a grade-adjusted (flat-equivalent) distance from the
+   [Strava GAP model](https://medium.com/strava-engineering/an-improved-gap-model-8b07ae8886c3) in
    `src/vertfinder_pipeline/gap_model.json`.
 6. Optionally, `vertfinder-pipeline places` names each climb's nearest settlement,
    enclosing named park or wood, and walking or cycling route.
