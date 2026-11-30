@@ -87,3 +87,6 @@ testpaths = ["tests"]
 addopts = ["--strict-markers", "--strict-config", "-ra"]
 xfail_strict = true
 filterwarnings = ["error"]
+
+[tool.codespell]
+skip = "*.geojson,package-lock.json,uv.lock"

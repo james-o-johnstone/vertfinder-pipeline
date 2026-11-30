@@ -57,8 +57,8 @@ inputs, and show:
   if any did
 - the sample size and how cases were chosen
 
-The [climb-quality audit skill](.claude/skills/auditing-climb-quality/SKILL.md) and its
-[method](.claude/skills/auditing-climb-quality/references/audit-method.md) describe the
+The [climb-quality audit skill](.agents/skills/auditing-climb-quality/SKILL.md) and its
+[method](.agents/skills/auditing-climb-quality/references/audit-method.md) describe the
 full process. Coding agents such as Claude Code pick it up automatically from this repo.
 Keep audit output in `benchmark-data/`, which is ignored, and attach a summary to the
 pull request.

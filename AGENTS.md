@@ -18,7 +18,7 @@ Example: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`
 | Typecheck | `uv run mypy path` |
 
 Full checks (same as CI): `uv run pytest`, `uv run ruff check . && uv run ruff format --check .`, `uv run mypy`.
-Tests need tippecanoe and Node.js 22 (`.tool-versions`) with `npm ci`.
+All pre-commit hooks: `uvx pre-commit run --all-files`.
 
 ## Layout
 - Package: `src/vertfinder_pipeline/`; CLI subcommands in `cli.py`; shared types in `models.py`
@@ -26,14 +26,14 @@ Tests need tippecanoe and Node.js 22 (`.tool-versions`) with `npm ci`.
 - Stage entry points the rules call: `stages.py` (`python -m vertfinder_pipeline.stages`); RSS/disk stop: `budget.py`
 - Rerun keys: `code_hash.py` (per-stage import-closure hash); tool versions: `toolchain.py`; build options: `options.py`
 - Shared helpers: `files.py` (JSON, hashing, disk checks), `validation.py` (field checks)
-- Test OSM inputs: build them with `tests/osm_fixtures.py`, never real extracts
 
 ## Key Conventions
-- Rules stay thin: inputs, outputs, params, resources, log and one `stages` call; logic lives in the package
-- Stage code reruns are driven by `code_hash`; new runtime data files must be listed in that stage's `data_files` (`CODE` in `workflow/rules/common.smk`)
+- `workflow/` and `tests/` have their own `AGENTS.md` with conventions for those directories
 - Rule or threshold changes: update `docs/processing.md`
 - Changes to climb output need before/after evidence: use the `auditing-climb-quality` skill; output goes in `benchmark-data/`
 - Never commit generated data (databases, PMTiles, GeoJSON, OSM extracts, elevation tiles)
+- Before pushing or opening a PR, use the `pre-push-review` skill
+- Skills live in `.agents/skills/`; `.claude/skills/` holds symlinks to them, so add new skills the same way
 
 ## Docs
 | Topic | Where |

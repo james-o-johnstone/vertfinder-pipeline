@@ -135,5 +135,5 @@ class OwnershipTest(unittest.TestCase):
             return digest
 
         with patch('vertfinder_pipeline.source_ownership.hash_file', side_effect=mutate):
-            with self.assertRaisesRegex(ValueError, '[Ss]ource.*changed'):
+            with self.assertRaisesRegex(ValueError, '(?i)source.*changed'):
                 self.audit()
