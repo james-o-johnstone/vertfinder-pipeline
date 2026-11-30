@@ -28,6 +28,7 @@ All pre-commit hooks: `uvx pre-commit run --all-files`.
 - Shared helpers: `files.py` (JSON, hashing, disk checks), `validation.py` (field checks)
 
 ## Key Conventions
+- New runtime data files a stage reads must be listed in that stage's `data_files` (`CODE` in `workflow/rules/common.smk`), or `code_hash` won't rerun it when they change
 - `workflow/` and `tests/` have their own `AGENTS.md` with conventions for those directories
 - Rule or threshold changes: update `docs/processing.md`
 - Changes to climb output need before/after evidence: use the `auditing-climb-quality` skill; output goes in `benchmark-data/`
