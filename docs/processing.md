@@ -133,5 +133,8 @@ grade-adjusted distance, midpoint, pavement and steps flags), a `climbs_rtree` i
 over midpoints and `way_geometry` with each climb's segments and gradients.
 
 `vertfinder-pipeline tiles` writes `gradients-ways.geojson` with one feature per climb for tippecanoe.
-Climbs under 500 m or 5% appear only from zoom 14. Don't pass `--drop-*-as-needed`
+Climbs under 500 m or 5% appear from zoom 14 in dense areas. In sparse areas they
+are included from the archive minimum of zoom 10 and carry a `sparse` flag. A climb
+is sparse when its midpoint's zoom-13 tile and the eight neighboring tiles contain
+40 or fewer climb midpoints combined. Don't pass `--drop-*-as-needed`
 to tippecanoe: an oversized tile should fail the build rather than silently drop climbs.

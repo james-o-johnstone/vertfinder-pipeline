@@ -192,18 +192,12 @@ def validate_way_geojson(path: str | Path, database: str | Path) -> dict[str, in
     try:
         with closing(open_readonly_database(database)) as db:
             db.execute('CREATE TEMP TABLE expected_features (digest TEXT PRIMARY KEY, remaining INTEGER)')
-            for identifier, highway, distance, gradient, pavement, steps, gap_distance, geometry in db.execute(
-                """SELECT c.way_id,c.highway,c.dist_m,c.avg_grad,c.pavement,c.has_steps,c.gap_dist_m,g.geometry
-                       FROM climbs c JOIN way_geometry g ON c.way_id=g.way_id"""
-            ):
-                for feature in process.way_tile_features(
-                    identifier, highway, distance, gradient, pavement, steps, json.loads(geometry), gap_distance
-                ):
-                    db.execute(
-                        """INSERT INTO expected_features VALUES (?,1)
-                                  ON CONFLICT(digest) DO UPDATE SET remaining=remaining+1""",
-                        (_feature_hash(feature),),
-                    )
+            for feature in process.iter_way_tile_features(db):
+                db.execute(
+                    """INSERT INTO expected_features VALUES (?,1)
+                       ON CONFLICT(digest) DO UPDATE SET remaining=remaining+1""",
+                    (_feature_hash(feature),),
+                )
             count = 0
             for feature in _features(path):
                 if feature.get('type') != 'Feature' or feature['geometry']['type'] != 'LineString':

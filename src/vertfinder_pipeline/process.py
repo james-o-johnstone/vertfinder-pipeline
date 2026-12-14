@@ -16,7 +16,8 @@ import json
 import math
 import sqlite3
 import tempfile
-from collections.abc import Iterable, Sequence
+from collections import Counter
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import closing
 from pathlib import Path
 
@@ -51,6 +52,8 @@ AVG_GRAD_BUCKET_M = 100
 OVERVIEW_MIN_DIST_M = 500
 OVERVIEW_MIN_GRAD = 5.0
 DETAIL_MINZOOM = 14
+DENSITY_ZOOM = 13
+SPARSE_MAX_CLIMBS = 40
 
 HIGHWAY_TYPES = {
     'primary',
@@ -503,6 +506,8 @@ def way_tile_features(
     steps: int,
     segments: Iterable[StoredSegment],
     gap_dist_m: float,
+    *,
+    sparse: bool = False,
 ) -> list[TileFeature]:
     properties: TileProperties = {
         'wayId': _tile_way_id(way_id),
@@ -515,6 +520,8 @@ def way_tile_features(
         'steps': bool(steps),
     }
     in_overview = dist_m >= OVERVIEW_MIN_DIST_M and avg_grad >= OVERVIEW_MIN_GRAD
+    if sparse and not in_overview:
+        properties['sparse'] = True
     features: list[TileFeature] = []
     for line in _way_lines(segments):
         feature: TileFeature = {
@@ -522,31 +529,66 @@ def way_tile_features(
             'geometry': {'type': 'LineString', 'coordinates': line},
             'properties': properties,
         }
-        if not in_overview:
+        if not in_overview and not sparse:
             feature['tippecanoe'] = {'minzoom': DETAIL_MINZOOM}
         features.append(feature)
     return features
+
+
+def _density_cell(lat: float, lon: float) -> tuple[int, int]:
+    size = 1 << DENSITY_ZOOM
+    mercator_lat = math.radians(max(-85.05112878, min(85.05112878, lat)))
+    x = int((lon + 180) / 360 * size) % size
+    y = int((1 - math.asinh(math.tan(mercator_lat)) / math.pi) / 2 * size)
+    return x, max(0, min(size - 1, y))
+
+
+def _sparse_climb_cells(db: sqlite3.Connection) -> set[tuple[int, int]]:
+    counts = Counter(_density_cell(lat, lon) for lat, lon in db.execute('SELECT lat, lon FROM climbs'))
+    size = 1 << DENSITY_ZOOM
+    return {
+        (x, y)
+        for x, y in counts
+        if sum(
+            counts[(neighbor_x % size, neighbor_y)]
+            for neighbor_x in range(x - 1, x + 2)
+            for neighbor_y in range(y - 1, y + 2)
+        )
+        <= SPARSE_MAX_CLIMBS
+    }
+
+
+def iter_way_tile_features(db: sqlite3.Connection) -> Iterator[TileFeature]:
+    sparse_cells = _sparse_climb_cells(db)
+    rows = db.execute("""
+        SELECT c.way_id, c.highway, c.dist_m, c.avg_grad, c.pavement, c.has_steps,
+               c.gap_dist_m, g.geometry, c.lat, c.lon
+        FROM climbs c JOIN way_geometry g ON g.way_id = c.way_id
+    """)
+    for way_id, highway, dist_m, avg_grad, pavement, steps, gap_dist_m, geometry, lat, lon in rows:
+        yield from way_tile_features(
+            way_id,
+            highway,
+            dist_m,
+            avg_grad,
+            pavement,
+            steps,
+            json.loads(geometry),
+            gap_dist_m,
+            sparse=_density_cell(lat, lon) in sparse_cells,
+        )
 
 
 def build_way_tiles_geojson(db_path: Path = OUT_CLIMBS_DB, out_path: Path = OUT_WAYS_GEOJSON) -> int:
     validate_output_paths([db_path], [out_path])
     written = 0
     with closing(sqlite3.connect(db_path)) as db, Path(out_path).open('w') as out:
-        rows = db.execute("""
-            SELECT c.way_id, c.highway, c.dist_m, c.avg_grad, c.pavement, c.has_steps, c.gap_dist_m, g.geometry
-            FROM climbs c JOIN way_geometry g ON g.way_id = c.way_id
-        """)
         out.write('{"type":"FeatureCollection","features":[')
-        for way_id, highway, dist_m, avg_grad, pavement, steps, gap_dist_m, geometry in tqdm(
-            rows, unit='way', desc='  Ways'
-        ):
-            for feature in way_tile_features(
-                way_id, highway, dist_m, avg_grad, pavement, steps, json.loads(geometry), gap_dist_m
-            ):
-                if written:
-                    out.write(',')
-                out.write(json.dumps(feature, separators=(',', ':')))
-                written += 1
+        for feature in tqdm(iter_way_tile_features(db), unit='feature', desc='  Ways'):
+            if written:
+                out.write(',')
+            out.write(json.dumps(feature, separators=(',', ':')))
+            written += 1
         out.write(']}')
     return written
 

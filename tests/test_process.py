@@ -435,6 +435,36 @@ class AnnotateWayStatsTest(unittest.TestCase):
 
 
 class BuildWayTilesGeojsonTest(unittest.TestCase):
+    def test_short_climbs_enter_the_overview_only_in_sparse_areas(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            with closing(process.open_climbs_db(path / 'climbs.db')) as db:
+                # The dense climbs straddle a zoom-13 tile boundary.
+                midpoint_groups = [
+                    ('sparse', 40, 52.20, 0.1),
+                    ('dense-west', 20, 51.45, -2.61),
+                    ('dense-east', 21, 51.45, -2.58),
+                ]
+                for prefix, count, lat, lon in midpoint_groups:
+                    for i in range(count):
+                        geometry = json.dumps([{'coords': [[lon, lat], [lon + 0.002, lat + 0.002]], 'gradient': 6}])
+                        way_id = f'{prefix}-{i}'
+                        db.execute(
+                            'INSERT INTO climbs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                            (way_id, '', 'footway', 300, 6, 0, lat, lon, 300, 0),
+                        )
+                        db.execute('INSERT INTO way_geometry VALUES (?, ?)', (way_id, geometry))
+                db.commit()
+            process.build_way_tiles_geojson(path / 'climbs.db', path / 'ways.geojson')
+            features = json.loads((path / 'ways.geojson').read_text())['features']
+            sparse = [f for f in features if f['properties']['wayId'].startswith('sparse-')]
+            dense = [f for f in features if f['properties']['wayId'].startswith('dense-')]
+            self.assertEqual((len(sparse), len(dense)), (40, 41))
+            self.assertTrue(all(f['properties']['sparse'] is True for f in sparse))
+            self.assertTrue(all('tippecanoe' not in f for f in sparse))
+            self.assertTrue(all('sparse' not in f['properties'] for f in dense))
+            self.assertTrue(all(f['tippecanoe'] == {'minzoom': 14} for f in dense))
+
     def test_writes_one_feature_per_way_from_climbs_db(self):
         tmp = Path(tempfile.mkdtemp())
         db = process.open_climbs_db(tmp / 'climbs.db')
