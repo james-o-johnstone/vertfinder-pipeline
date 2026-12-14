@@ -1,8 +1,12 @@
+import json
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
-from tests.osm_fixtures import write_osm
+from tests.osm_fixtures import build_climbs_database, chain_ways, extract_ways, write_osm
+from vertfinder_pipeline.process import sub_way
 
 
 class DiskExtractionTest(unittest.TestCase):
@@ -50,6 +54,57 @@ class DiskExtractionTest(unittest.TestCase):
         self.assertEqual((ways[0]['highway'], ways[0]['pavement']), ('sidewalk', True))
         self.assertEqual(ways[0]['source_parts'][0]['tags']['highway'], 'sidewalk')
 
+    def test_traffic_evidence_follows_the_retained_source_parts(self):
+        tags = [
+            {'maxspeed': '60 mph', 'sidewalk': 'no', 'shoulder': 'no'},
+            {
+                'maxspeed:forward': '30 mph',
+                'sidewalk:left': 'separate',
+                'maxspeed:conditional': '20 mph @ (22:00-06:00)',
+            },
+            {'motor_vehicle': 'destination'},
+        ]
+        write_osm(
+            self.path,
+            {i: (50, -5 + i * 0.004) for i in range(1, 5)},
+            [
+                {
+                    'id': i,
+                    'nodes': [i, i + 1],
+                    'tags': {'highway': 'tertiary', 'name': 'Hill Road', **evidence},
+                }
+                for i, evidence in enumerate(tags, 1)
+            ],
+        )
+        ways, latitudes, longitudes = extract_ways(self.path)
+        (chain,) = chain_ways(ways)
+        parts = chain['source_parts']
+        # Retain two parts, irrespective of how the chain was oriented.
+        start, end = (
+            min(p['start'] for p in parts if p['way_id'] in (1, 2)),
+            max(p['end'] for p in parts if p['way_id'] in (1, 2)),
+        )
+        trimmed = sub_way(chain, 'trimmed', start, end)
+        path = self.root / 'climbs.db'
+        build_climbs_database([trimmed, chain], latitudes, longitudes, [0, 30, 60, 90], path)
+
+        with closing(sqlite3.connect(path)) as db:
+            rows = dict(db.execute('SELECT way_id, parts FROM climb_traffic_evidence'))
+        full = json.loads(rows[str(chain['id'])])
+        child = json.loads(rows['trimmed'])
+        self.assertEqual(
+            {part['way_id']: part['tags'] for part in full},
+            {i: {'highway': 'tertiary', **evidence} for i, evidence in enumerate(tags, 1)},
+        )
+        self.assertEqual(
+            child,
+            [
+                {**part, 'start': part['start'] - start, 'end': part['end'] - start}
+                for part in full
+                if part['way_id'] in (1, 2)
+            ],
+        )
+
     def test_missing_node_splits_source_ranges(self):
         _, ways, _ = self.extract(
             {1: (50, -5), 3: (50, -4.998), 4: (50, -4.997)},
@@ -86,6 +141,14 @@ class DiskExtractionTest(unittest.TestCase):
         ):
             with self.assertRaisesRegex(ValueError, message):
                 self.extract({1: (50, -5), 2: (50, -4.999), 3: (50, -4.998)}, copies)
+
+    def test_duplicate_ways_with_conflicting_traffic_tags_are_rejected(self):
+        ways = [
+            {'id': 10, 'nodes': [1, 2], 'tags': {'highway': 'tertiary', 'maxspeed': speed}}
+            for speed in ('30 mph', '60 mph')
+        ]
+        with self.assertRaisesRegex(ValueError, 'conflicting source way 10'):
+            self.extract({1: (50, -5), 2: (50, -4.999)}, ways)
 
     def test_exact_duplicates_are_deduplicated(self):
         way = {'id': 10, 'nodes': [1, 2], 'tags': {'highway': 'steps'}}
