@@ -92,19 +92,40 @@ EXCLUDED_SAC_SCALES = {
     'demanding_alpine_hiking',
     'difficult_alpine_hiking',
 }
-SOURCE_TAG_KEYS = {
+TRAFFIC_TAG_KEYS = {
     'highway',
-    'name',
+    'footway',
     'surface',
+    'smoothness',
     'access',
     'foot',
-    'sac_scale',
-    'bridge',
-    'tunnel',
-    'layer',
+    'vehicle',
+    'motor_vehicle',
+    'motorcar',
     'oneway',
+    'maxspeed',
+    'source:maxspeed',
+    'sidewalk',
+    'shoulder',
+    'verge',
+    'width',
+    'lanes',
+    'lit',
 }
-SOURCE_TAG_PREFIXES = ('access:', 'foot:', 'oneway:')
+TRAFFIC_TAG_PREFIXES = (
+    'access:',
+    'foot:',
+    'vehicle:',
+    'motor_vehicle:',
+    'motorcar:',
+    'oneway:',
+    'maxspeed:',
+    'sidewalk:',
+    'shoulder:',
+    'verge:',
+)
+SOURCE_TAG_KEYS = TRAFFIC_TAG_KEYS | {'name', 'sac_scale', 'bridge', 'tunnel', 'layer'}
+SOURCE_TAG_PREFIXES = TRAFFIC_TAG_PREFIXES
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
@@ -444,6 +465,12 @@ def open_climbs_db(path: Path = OUT_CLIMBS_DB) -> sqlite3.Connection:
             geometry TEXT NOT NULL
         )
     """)
+    db.execute("""
+        CREATE TABLE climb_traffic_evidence (
+            way_id TEXT PRIMARY KEY REFERENCES climbs(way_id),
+            parts TEXT NOT NULL
+        )
+    """)
     return db
 
 
@@ -477,6 +504,22 @@ def write_climb_row(
         [{'coords': f['geometry']['coordinates'], 'gradient': f['properties']['gradient']} for f in features]
     )
     db.execute('INSERT INTO way_geometry (way_id, geometry) VALUES (?, ?)', (p['wayId'], geometry))
+    if parts := w.get('source_parts'):
+        evidence = [
+            {
+                **part,
+                'tags': {
+                    key: value
+                    for key, value in part['tags'].items()
+                    if key in TRAFFIC_TAG_KEYS or key.startswith(TRAFFIC_TAG_PREFIXES)
+                },
+            }
+            for part in parts
+        ]
+        db.execute(
+            'INSERT INTO climb_traffic_evidence VALUES (?, ?)',
+            (p['wayId'], json.dumps(evidence, sort_keys=True, separators=(',', ':'))),
+        )
 
 
 # ── Way tiles (one feature per way, from climbs.db) ─────────────────────────────

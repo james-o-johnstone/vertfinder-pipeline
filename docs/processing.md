@@ -132,6 +132,23 @@ section and `hub_facts` the climb count per section plus the top 5 localities, a
 grade-adjusted distance, midpoint, pavement and steps flags), a `climbs_rtree` index
 over midpoints and `way_geometry` with each climb's segments and gradients.
 
+`climb_traffic_evidence` holds ordered JSON parts for climbs with OSM source lineage.
+Each part records the source way ID, the existing pavement flag and selected OSM tags.
+The `start` and `end` offsets identify boundary nodes in stored `way_geometry` order.
+The `source_start` and `source_end` offsets count up in original OSM node order.
+The `reversed` flag indicates when stored geometry traverses the source backwards.
+If an API consumer reorients the climb uphill, it must also account for that reversal.
+Tags retain their source orientation and original values, including conditional
+speed limits and side-specific pavement tags. The pipeline stores separately mapped
+pavements with its normalised `highway=sidewalk` classification. An omitted tag records missing evidence.
+Extraction rejects duplicate copies of an OSM way that disagree on a retained tag.
+Older databases can lack the table, and assemblies can contain climbs without an
+evidence row. When duplicate climb IDs have identical geometry and summary data,
+assembly keeps the available evidence if one copy lacks it. It rejects conflicting
+evidence if both copies have it because there is no basis to choose between them.
+This data records mapped features and access tags, with field conditions and traffic
+levels still unknown.
+
 `vertfinder-pipeline tiles` writes `gradients-ways.geojson` with one feature per climb for tippecanoe.
 Climbs under 500 m or 5% appear from zoom 14 in dense areas. In sparse areas they
 are included from the archive minimum of zoom 10 and carry a `sparse` flag. A climb

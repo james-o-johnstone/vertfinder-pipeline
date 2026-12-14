@@ -75,6 +75,29 @@ class MergeTest(AssemblyFixture):
         self.assertEqual(first.with_suffix('.json').read_bytes(), second.with_suffix('.json').read_bytes())
         self.assertEqual(before, [Path(item['database']).read_bytes() for item in (a, b)])
 
+    def test_traffic_evidence_survives_merge_with_legacy_region(self):
+        legacy = self.database('a', [(20, 51, -2, 'A'), (30, 51, -1, 'Legacy')])
+        modern = self.database('b', [(20, 51, -2, 'A')])
+        evidence = [{'way_id': 20, 'tags': {'maxspeed': '60 mph', 'sidewalk': 'no'}}]
+        with closing(sqlite3.connect(legacy['database'])) as db, db:
+            db.execute('DROP TABLE climb_traffic_evidence')
+        with closing(sqlite3.connect(modern['database'])) as db, db:
+            db.execute('INSERT INTO climb_traffic_evidence VALUES (?,?)', ('20', json.dumps(evidence)))
+        merged, _ = self.merge([legacy, modern])
+        with closing(sqlite3.connect(merged)) as db:
+            [(way_id, parts)] = db.execute('SELECT way_id, parts FROM climb_traffic_evidence').fetchall()
+        self.assertEqual((way_id, json.loads(parts)), ('20', evidence))
+
+    def test_conflicting_evidence_for_the_same_climb_is_rejected(self):
+        a = self.database('a', [(20, 51, -2, 'A')])
+        b = self.database('b', [(20, 51, -2, 'A')])
+        for region, speed in ((a, '60 mph'), (b, '30 mph')):
+            evidence = [{'way_id': 20, 'tags': {'maxspeed': speed}}]
+            with closing(sqlite3.connect(region['database'])) as db, db:
+                db.execute('INSERT INTO climb_traffic_evidence VALUES (?,?)', ('20', json.dumps(evidence)))
+        with self.assertRaisesRegex(ValueError, 'Climb traffic evidence conflict: 20 in region b'):
+            self.merge([a, b])
+
     def test_steps_flag_is_carried_into_merged_database(self):
         a = self.database('a', [(20, 51, -2, 'A')], highway='steps')
         b = self.database('b', [(10, 52, 13, 'B')])
