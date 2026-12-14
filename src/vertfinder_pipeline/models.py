@@ -86,6 +86,7 @@ class TileProperties(TypedDict):
     colorAvg: str
     pavement: bool
     steps: bool
+    sparse: NotRequired[bool]
 
 
 class TileFeature(TypedDict):
